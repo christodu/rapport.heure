@@ -365,6 +365,9 @@ const TYPES_ABSENCE = [
   { code: "ABS", label: "Absence injustifiée", couleur: "#7F8C8D", icone: "❓", famille: "absence", decompte: false },
   { code: "FER", label: "Jour férié",          couleur: "#F5C518", icone: "🎉", famille: "absence", decompte: false },
   { code: "FOR", label: "Formation",           couleur: "#9B5DE5", icone: "📚", famille: "absence", decompte: false },
+  // Payé non travaillé (14/12/2026) : ex. repos le jeudi après une nuit du mercredi.
+  // Jour payé, pas une absence subie : 1 panier, rien dans « A. Diverses ».
+  { code: "PNT", label: "Payé non travaillé",  couleur: "#4A7FB5", icone: "💤", famille: "absence", decompte: false },
   { code: "AUT", label: "Autre absence",       couleur: "#95A5A6", icone: "📋", famille: "absence", decompte: false },
 ];
 
@@ -620,13 +623,13 @@ function compterPaniers(lignes, toutes){
   const parJour={}; (lignes||[]).forEach(l=>{(parJour[l.date]=parJour[l.date]||[]).push(l);});
   return Object.values(parJour).reduce((a,lj)=>{const r=panierJour(lj,toutes||lignes);return {n:a.n+r.n,d:a.d+r.d};},{n:0,d:0});
 }
-/** Jours de FORMATION (absence « FOR ») qui donnent 1 panier normal, comme un
-    jour travaillé : du lundi au vendredi, hors fériés, et seulement si le jour
+/** Jours de FORMATION (« FOR ») et PAYÉS NON TRAVAILLÉS (« PNT ») qui donnent
+    1 panier normal, comme un jour travaillé : du lundi au vendredi, hors fériés, et seulement si le jour
     n'a pas déjà des heures (il a alors son panier du jour). « garder » limite
     aux jours de la période affichée. */
 function joursFormationPanier(absences, personneId, lignes, garder){
   const jours=new Set();
-  (absences||[]).filter(a=>a.salarie===personneId && a.type==="FOR" && a.dateDebut).forEach(a=>{
+  (absences||[]).filter(a=>a.salarie===personneId && (a.type==="FOR" || a.type==="PNT") && a.dateDebut).forEach(a=>{
     const fin=new Date((a.dateFin||a.dateDebut)+"T12:00:00Z");
     for(let d=new Date(a.dateDebut+"T12:00:00Z"); d<=fin; d.setUTCDate(d.getUTCDate()+1)){
       const iso=_isoUTC(d), j=d.getUTCDay();
@@ -2799,6 +2802,10 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                         style={{border:`1px solid ${C.bleu}`,background:"#E8F0F7",color:C.bleu,cursor:"pointer",fontFamily:FM,fontSize:8.5,fontWeight:800,padding:"1px 4px",lineHeight:1.2}}>COLLER</button>}
                     </div>}
                   </>}
+                  {!mois && note && <div onClick={ev=>{ev.stopPropagation();ouvrirNote(p.id,iso,ev.currentTarget.closest("td"));}} onDoubleClick={ev=>ev.stopPropagation()}
+                    title={`📝 ${note}\n(cliquer pour modifier)`}
+                    style={{margin:"0 3px 18px",padding:"2px 4px",background:"#FFF3C4",borderLeft:`3px solid ${C.orange}`,fontFamily:FT,fontSize:11,fontWeight:700,lineHeight:1.25,color:C.encre,cursor:"pointer",textAlign:"left",
+                      display:"-webkit-box",WebkitLineClamp:3,WebkitBoxOrient:"vertical",overflow:"hidden",wordBreak:"break-word",whiteSpace:"pre-wrap"}}>📝 {note}</div>}
                   {!mois && estSal && <button onClick={ev=>{ev.stopPropagation();ouvrirNote(p.id,iso,ev.currentTarget.closest("td"));}} onDoubleClick={ev=>ev.stopPropagation()}
                     title={note ? `📝 ${note}\n(cliquer pour modifier)` : "Ajouter une note pour la paie (ex. « Pas de panier »)"}
                     style={{position:"absolute",bottom:1,right:18,border:note?`1px solid ${C.orange}`:"none",background:note?C.jaune:"transparent",cursor:"pointer",fontSize:10.5,padding:"0 2px",lineHeight:1.2,opacity:note?1:.45}}>📝</button>}
@@ -2906,6 +2913,10 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
           <div style={{marginTop:10,paddingTop:10,borderTop:`1px solid ${C.ligne}`}}>
             <Btn variant="ghost" onClick={()=>{ if (journeeFormation(edit.pid, edit.iso)) setEdit(null); }}>📚 JOURNÉE DE FORMATION</Btn>
             <div style={{fontSize:11,color:C.gris,marginTop:4}}>Comptée comme une journée de travail ({GRILLE_TYPE.debut}–{GRILLE_TYPE.fin}, pause 1 h){(personnes.find(p=>p.id===edit.pid)||{})._t==="S"?" avec 1 panier":""}.</div>
+          </div>
+          <div style={{marginTop:10,paddingTop:10,borderTop:`1px solid ${C.ligne}`}}>
+            <Btn variant="ghost" onClick={()=>{ if (poserAbsence(edit.pid, edit.iso, "PNT")) setEdit(null); }}>💤 PAYÉ NON TRAVAILLÉ</Btn>
+            <div style={{fontSize:11,color:C.gris,marginTop:4}}>Ex. repos le lendemain d'une nuit. Jour payé sans heures{(personnes.find(p=>p.id===edit.pid)||{})._t==="S"?", avec 1 panier":""}.</div>
           </div>
           </>}
           <div style={{marginTop:10,paddingTop:10,borderTop:`1px solid ${C.ligne}`}}>
