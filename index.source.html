@@ -237,6 +237,7 @@
 
     /* ── Print ────────────────────────────────────────── */
     @media print {
+      .grille-heures { max-height: none !important; overflow: visible !important; }  /* grille imprimée en entier */
       header, footer, .no-print { display: none !important; }
       body { background: white !important; background-image: none !important; }
       main { padding: 0 !important; max-width: 100% !important; }
@@ -2216,7 +2217,7 @@ function VueAdmin({pointages,setPointages,chantiers,setChantiers,salaries,setSal
         ))}
       </div>
       {onglet==="pointages"  && <OngletPointages auj={auj} absences={absences} pointagesTous={pointages} setPointages={setPointages} chantiers={chantiers} setChantiers={setChantiers} salaries={salaries} interimaires={interimaires} trouver={trouver} aValider={aValider} valider={valider} validerTout={validerTout} supprPointage={supprPointage}/>}
-      {onglet==="grille"     && <OngletGrille auj={auj} pointagesTous={pointages} setPointages={setPointages} chantiers={chantiers} setChantiers={setChantiers} salaries={salaries} interimaires={interimaires} absences={absences} setAbsences={setAbsences} infoPeriode={infoPeriode} onChargerTout={()=>onReloadSupabase(true)}/>}
+      {onglet==="grille"     && <OngletGrille auj={auj} pointagesTous={pointages} setPointages={setPointages} chantiers={chantiers} setChantiers={setChantiers} salaries={salaries} setSalaries={setSalaries} interimaires={interimaires} absences={absences} setAbsences={setAbsences} infoPeriode={infoPeriode} onChargerTout={()=>onReloadSupabase(true)}/>}
       {onglet==="absences"   && <OngletAbsences absences={absences} setAbsences={setAbsences} salaries={salaries} interimaires={interimaires} pointages={pointages}/>}
       {onglet==="salaries"   && <OngletSalaries salaries={salaries} setSalaries={setSalaries} pointages={pointages} absences={absences}/>}
       {onglet==="interim"    && <OngletInterim annuaire={annuaire} interimaires={interimaires} setInterimaires={setInterimaires} pointages={pointages} setPointages={setPointages} absences={absences} setAbsences={setAbsences} chantiers={chantiers} salaries={salaries}/>}
@@ -2236,8 +2237,8 @@ function VueAdmin({pointages,setPointages,chantiers,setChantiers,salaries,setSal
  * L'onglet Pointages montre UNE journée : pour voir la semaine d'un salarié,
  * il fallait ouvrir sept écrans. Ici, une ligne par personne, une colonne
  * par jour, et l'on tape les heures directement dans la case :
- *   « 8 » ou « 7h30 » → heures de travail (début 07:30, pause 1 h ajoutée) ;
- *   « 7:30-16:30 »    → horaires exacts (pause 1 h si la journée dépasse 6 h) ;
+ *   « 7 » ou « 7h30 » → heures de travail (début 08:00, pause 1 h ajoutée) ;
+ *   « 8:00-16:00 »    → horaires exacts (pause 1 h si la journée dépasse 6 h) ;
  *   case vidée        → lignes du jour supprimées (après confirmation).
  * Un clic sur le nom du jour ou sur « ⋯ » ouvre le détail : chantier,
  * horaires, pause, logement, validation — une ligne par chantier.
@@ -2246,7 +2247,7 @@ function VueAdmin({pointages,setPointages,chantiers,setChantiers,salaries,setSal
  * marquée « Saisie direction (grille) », comme une régularisation.
  */
 const _cleNom = (n) => String(n||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-const GRILLE_TYPE = { debut: "07:30", fin: "16:30", pause: 60 };
+const GRILLE_TYPE = { debut: "08:00", fin: "16:00", pause: 60 };   // horaires par défaut (14/12/2026)
 const _isoPlus = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const _lundiDe = (iso) => { const d = new Date(iso + "T12:00:00Z"); return _isoPlus(iso, -(((d.getUTCDay() || 7)) - 1)); };
 const _jourSem = (iso) => (new Date(iso + "T12:00:00Z").getUTCDay() || 7);   // 1 = lundi … 7 = dimanche
@@ -2270,7 +2271,7 @@ function lireSaisieGrille(txt) {
   return null;
 }
 
-function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,salaries,interimaires,absences,setAbsences,infoPeriode,onChargerTout}) {
+function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,salaries,setSalaries,interimaires,absences,setAbsences,infoPeriode,onChargerTout}) {
   const [mode,setMode]   = usePersist("chok_grille_mode","semaine");
   const [qui,setQui]     = usePersist("chok_grille_qui","tous");
   const [ref,setRef]     = useState(auj);
@@ -2279,6 +2280,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   const [detail,setDetail]   = useState(null);    // {pid, iso}
   const [msg,setMsg]         = useState("");
   const [edit,setEdit]       = useState(null);    // fenêtre d'édition d'une case (voir plus bas)
+  const [noteEd,setNoteEd]   = useState(null);    // note libre d'une case : {pid, iso, texte, pos}
   const minuterieClic        = React.useRef(null);
   const refEdit              = React.useRef(null);
 
@@ -2351,7 +2353,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
     if (String(txt).trim() === avant) return;
     const lu = lireSaisieGrille(txt);
     const nom = (personnes.find(p => p.id === pid) || {}).nom || pid;
-    if (!lu) { setMsg(`« ${txt} » n'est pas compris. Tapez par exemple 8, 7h30 ou 7:30-16:30.`); return; }
+    if (!lu) { setMsg(`« ${txt} » n'est pas compris. Tapez par exemple 7, 7h30 ou 8:00-16:00.`); return; }
     if (lu.vide) {
       if (!l.length) return;
       if (!window.confirm(`Supprimer ${l.length > 1 ? `les ${l.length} lignes` : "la ligne"} de ${nom} du ${jourEnClair(iso)} (${fmtH(heures(pid, iso))}) ?`)) return;
@@ -2448,6 +2450,42 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                   : { "__n1": ligneVierge(pid, iso) },
       ch: null, nv: { client: "", nom: "", ville: "", pour: null }, typeAbs: "MAL" });
   };
+  // ── Notes libres pour la paie (14/12/2026) ──
+  // Une note par case (salarié + jour), ex. « Pas de panier le 30/11 ». Rangée
+  // dans salarie.paie[mois].notes[jour] : réservée à la direction (le serveur
+  // retire « paie » de tout ce qu'un chef ou un salarié reçoit) et reprise
+  // dans l'État de paie du mois. Les intérimaires n'ont pas d'état de paie.
+  const salDe = (pid) => (salaries || []).find(x => x.id === pid);
+  const noteDe = (pid, iso) => { const x = salDe(pid); return x ? String(((((x.paie || {})[iso.slice(0, 7)] || {}).notes) || {})[iso] || "") : ""; };
+  const ouvrirNote = (pid, iso, el) => {
+    const r = el.getBoundingClientRect(), H = window.innerHeight, W = window.innerWidth;
+    const pos = { left: Math.max(8, Math.min(r.left, W - 332)) };
+    if (r.bottom + 240 > H && r.top > H / 2) pos.bottom = H - r.top + 4; else pos.top = r.bottom + 4;
+    setEdit(null); setDetail(null);
+    setNoteEd({ pid, iso, texte: noteDe(pid, iso), pos });
+  };
+  const enregistrerNote = (pid, iso, texte) => {
+    const x = salDe(pid); if (!x) return;
+    texte = String(texte || "").trim();
+    if (texte === noteDe(pid, iso)) { setNoteEd(null); return; }
+    const m = iso.slice(0, 7);
+    setSalaries(prev => prev.map(y => {
+      if (y.id !== pid) return y;
+      const paie = {...(y.paie || {})}, pm = {...(paie[m] || {})}, notes = {...(pm.notes || {})};
+      if (texte) notes[iso] = texte; else delete notes[iso];
+      if (Object.keys(notes).length) pm.notes = notes; else delete pm.notes;
+      paie[m] = pm;
+      return {...y, paie};
+    }));
+    setNoteEd(null);
+    setMsg(`${x.nom}, ${jourEnClair(iso)} : ${texte ? "note enregistrée (reprise dans l'État de paie)" : "note supprimée"}.`);
+  };
+  React.useEffect(() => {
+    if (!noteEd) return;
+    const touche = (e) => { if (e.key === "Escape") setNoteEd(null); };
+    window.addEventListener("keydown", touche); return () => window.removeEventListener("keydown", touche);
+  }, [!!noteEd]);
+
   const clicCase = (ev, pid, iso) => {
     ev.stopPropagation();
     if (ev.detail > 1) { clearTimeout(minuterieClic.current); return; }
@@ -2648,7 +2686,8 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   const COUL = { valide:"#DDF0E4", attente:"#FDF1C7", manquant:"#FBE0D8", absence:"#DCEFEC", ferie:"#FFF3C4", weekend:"#ECE8DF", futur:"#F7F5F0", vide:C.papier };
   const mois = mode === "mois";
   const wCase = mois ? 38 : 138;
-  const thS = {padding:"6px 4px",fontSize:10,letterSpacing:"0.08em",color:C.gris,fontWeight:600,borderBottom:`1px solid ${C.ligne}`,borderRight:`1px solid ${C.ligne}`,background:C.fond,textAlign:"center",whiteSpace:"nowrap",cursor:"default"};
+  const thS = {padding:"6px 4px",fontSize:10,letterSpacing:"0.08em",color:C.gris,fontWeight:600,borderBottom:`1px solid ${C.ligne}`,borderRight:`1px solid ${C.ligne}`,background:C.fond,textAlign:"center",whiteSpace:"nowrap",cursor:"default",
+                position:"sticky",top:0,zIndex:2,boxShadow:`inset 0 -1.5px 0 ${C.encre}`};
   const nomS = {position:"sticky",left:0,zIndex:1,background:C.papier,borderRight:`1.5px solid ${C.encre}`,padding:"6px 10px",textAlign:"left",whiteSpace:"nowrap",minWidth:170};
   const totJour = jours.map(iso => personnes.reduce((s, p) => s + heures(p.id, iso), 0));
   const totalGeneral = totJour.reduce((a, b) => a + b, 0);
@@ -2676,19 +2715,20 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
         Seules les heures depuis le {new Date(infoPeriode.depuis+"T12:00:00").toLocaleDateString("fr-FR")} sont chargées : cette période peut être incomplète.{" "}
         {onChargerTout && <a href="#" onClick={e=>{e.preventDefault();onChargerTout();}}>Charger tout l'historique</a>}</div>}
       <div style={{fontSize:12,color:C.gris,marginBottom:10,lineHeight:1.6}}>
-        Case sans heures (oubli du chef) : <b>+ AJOUTER</b> pour choisir le chantier et les horaires, ou tapez directement dans la case : <b>8</b> ou <b>7h30</b> (heures travaillées, début 07:30 et pause 1 h ajoutée) ou <b>7:30-16:30</b>. Vider une case (ou <b>🗑 Supprimer cette journée</b> dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case : <b>📚 Journée de formation</b> (journée de travail avec 1 panier) ou <b>journée d'absence</b> (maladie, congé…).
+        Case sans heures (oubli du chef) : <b>+ AJOUTER</b> pour choisir le chantier et les horaires, ou tapez directement dans la case : <b>7</b> ou <b>7h30</b> (heures travaillées, début 08:00 et pause 1 h ajoutée) ou <b>8:00-16:00</b>. Vider une case (ou <b>🗑 Supprimer cette journée</b> dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case : <b>📚 Journée de formation</b> (journée de travail avec 1 panier) ou <b>journée d'absence</b> (maladie, congé…).
         <b>Cliquez sur le client / l'adresse</b> d'une case pour changer le chantier, les horaires, ou corriger le nom du client ou de l'adresse ; <b>⋯</b> ouvre le détail complet (logement, lignes). <b>📋</b> copie une journée, <b>COLLER</b> la recopie dans une autre case (ou Ctrl+C / Ctrl+V dans la case). <b>Double-cliquez sur une case pour la valider</b> (elle passe au vert ; double-cliquez à nouveau pour annuler).
-        Le bouton <b>✓</b> d'une ligne valide toute sa semaine. Toute saisie faite ici est enregistrée <b>validée</b>, au nom de la direction.
+        Le bouton <b>✓</b> d'une ligne valide toute sa semaine. <b>📝</b> (en bas de chaque case d'un salarié) ajoute une <b>note libre pour la paie</b> (ex. « Pas de panier »), reprise dans l'État de paie. Toute saisie faite ici est enregistrée <b>validée</b>, au nom de la direction.
       </div>
       {pressePapier && <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",padding:"8px 12px",background:"#E8F0F7",border:`1px solid ${C.bleu}`,fontSize:13,marginBottom:10}}>
         <span>📋 <b>Copié</b> ({pressePapier.de}) : {resumeCopie(pressePapier)}</span>
         <span style={{color:C.gris,fontSize:12}}>→ « COLLER » dans une case (ou Ctrl+V dans la case)</span>
         <button onClick={()=>setPressePapier(null)} style={{marginLeft:"auto",border:"none",background:"transparent",cursor:"pointer",color:C.bleu,textDecoration:"underline",fontSize:12}}>✕ ne plus coller (Échap)</button>
       </div>}
-      <div className="grille-heures" style={{background:C.papier,border:`1.5px solid ${C.encre}`,overflowX:"auto"}}>
+      {/* Défile dans son propre cadre : la ligne des dates reste visible en haut (14/12/2026) */}
+      <div className="grille-heures" style={{background:C.papier,border:`1.5px solid ${C.encre}`,overflow:"auto",maxHeight:"calc(100vh - 110px)"}}>
         <table style={{borderCollapse:"collapse",fontFamily:FM,fontSize:12,fontVariantNumeric:"tabular-nums",width:"100%"}}>
           <thead><tr>
-            <th style={{...thS,...nomS,background:C.fond}}>PERSONNE</th>
+            <th style={{...thS,...nomS,background:C.fond,top:0,zIndex:3}}>PERSONNE</th>
             {jours.map(iso => <th key={iso} style={{...thS,minWidth:wCase,background:iso===auj?C.jaune:(_jourSem(iso)>=6||estFerie(iso)?"#ECE8DF":C.fond),color:iso===auj?C.encre:C.gris}} title={nomFerie(iso)||jourEnClair(iso)}>
               {mois ? "LMMJVSD"[_jourSem(iso)-1] : ["LUN","MAR","MER","JEU","VEN","SAM","DIM"][_jourSem(iso)-1]}
               <div style={{fontWeight:500,letterSpacing:0}}>{mois ? +iso.slice(8) : iso.slice(8)+"/"+iso.slice(5,7)}</div></th>)}
@@ -2713,9 +2753,10 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                 const hNuit = l.length ? nuit(p.id, iso) : 0;
                 const titreCase = l.length ? l.map(x => `${x.debut}–${x.fin} · ${libelleChantier(chantiers.find(c => c.id === x.chantier))}${nuitLigne(x) > 0 ? ` · 🌙 ${fmtH(nuitLigne(x))} de nuit` : ""}${x.valide?"":" (à valider)"}`).join("\n")
                   : abs ? libelleAbsence(abs) : (nomFerie(iso) || jourEnClair(iso));
+                const estSal = p._t !== "I", note = estSal ? noteDe(p.id, iso) : "";
                 const coulCh = ch && ch.couleur ? ch.couleur : null;
                 const autres = l.length > 1 ? l.slice(1).map(x => chantiers.find(c => c.id === x.chantier)).filter(Boolean) : [];
-                return <td key={iso} title={titreCase} onDoubleClick={ev => { clearTimeout(minuterieClic.current); basculerValidation(p.id, iso, ev); }}
+                return <td key={iso} title={titreCase + (note ? `\n📝 ${note}` : "")} onDoubleClick={ev => { clearTimeout(minuterieClic.current); basculerValidation(p.id, iso, ev); }}
                   style={{background:COUL[e],borderRight:`1px solid ${C.ligne}`,padding:0,position:"relative",height:mois?32:52,verticalAlign:"top",
                     borderLeft:coulCh?`${mois?3:5}px solid ${coulCh}`:undefined,
                     boxShadow:ouvert?`inset 0 0 0 2px ${C.encre}`:e==="manquant"&&!mois?"inset 0 0 0 1.5px #E55934":"none"}}>
@@ -2747,20 +2788,24 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                       style={{position:"absolute",top:1,right:1,border:"none",background:"transparent",cursor:"pointer",fontSize:12,color:C.gris,padding:"0 3px",lineHeight:1}}>⋯</button>}
                     {mois && hNuit > 0 && <span title={`${fmtH(hNuit)} de nuit`} style={{position:"absolute",top:0,left:1,fontSize:9,lineHeight:1,pointerEvents:"none"}}>🌙</span>}
                     {l.length>0 && l.every(x=>x.valide) && !mois && <span style={{position:"absolute",bottom:2,right:4,fontSize:12,color:C.vert,fontWeight:800,pointerEvents:"none"}}>✓</span>}
-                    {!mois && (l.length>0 || (pressePapier && e !== "futur")) && <div style={{display:"flex",gap:4,alignItems:"center",height:16,padding:"0 18px 2px 3px"}}>
+                    {mois && note && <span onClick={ev=>{ev.stopPropagation();ouvrirNote(p.id,iso,ev.currentTarget.closest("td"));}} title={`📝 ${note}`} style={{position:"absolute",top:0,right:1,fontSize:9,lineHeight:1,cursor:"pointer"}}>📝</span>}
+                    {!mois && (l.length>0 || (pressePapier && e !== "futur")) && <div style={{display:"flex",gap:4,alignItems:"center",height:16,padding:"0 40px 2px 3px"}}>
                       {l.length>0 && <button onClick={ev=>{ev.stopPropagation();copierCase(p.id,iso);}} title="Copier cette journée (chantier et horaires) pour la coller ailleurs"
                         style={{border:"none",background:"transparent",cursor:"pointer",fontSize:11,padding:"0 2px",lineHeight:1,opacity:.75}}>📋</button>}
                       {pressePapier && e !== "futur" && <button onClick={ev=>{ev.stopPropagation();collerCase(p.id,iso);}} title={`Coller : ${resumeCopie(pressePapier)}`}
                         style={{border:`1px solid ${C.bleu}`,background:"#E8F0F7",color:C.bleu,cursor:"pointer",fontFamily:FM,fontSize:8.5,fontWeight:800,padding:"1px 4px",lineHeight:1.2}}>COLLER</button>}
                     </div>}
                   </>}
+                  {!mois && estSal && <button onClick={ev=>{ev.stopPropagation();ouvrirNote(p.id,iso,ev.currentTarget.closest("td"));}} onDoubleClick={ev=>ev.stopPropagation()}
+                    title={note ? `📝 ${note}\n(cliquer pour modifier)` : "Ajouter une note pour la paie (ex. « Pas de panier »)"}
+                    style={{position:"absolute",bottom:1,right:18,border:note?`1px solid ${C.orange}`:"none",background:note?C.jaune:"transparent",cursor:"pointer",fontSize:10.5,padding:"0 2px",lineHeight:1.2,opacity:note?1:.45}}>📝</button>}
                 </td>;
               })}
               <td style={{textAlign:"center",fontWeight:700,borderRight:`1px solid ${C.ligne}`,padding:"0 6px"}}>{fmtH(tot)}
                 {sup>0 && <div style={{fontSize:10,color:C.orange,fontWeight:600}}>+{fmtH(sup)} sup.</div>}
                 {totNuit>0 && <div style={{fontSize:10,color:"#3D2A6E",fontWeight:700,whiteSpace:"nowrap"}}>🌙 {fmtH(totNuit)} nuit</div>}</td>
               {!mois && <td style={{padding:"4px 6px"}}><div style={{display:"flex",gap:4,flexWrap:"wrap",justifyContent:"center"}}>
-                <button onClick={()=>semaineType(p)} title="Remplir les jours vides (lun → ven) en horaires types 07:30–16:30, pause 1 h, sur son dernier chantier" style={btnMini}>TYPE</button>
+                <button onClick={()=>semaineType(p)} title="Remplir les jours vides (lun → ven) en horaires types 08:00–16:00, pause 1 h, sur son dernier chantier" style={btnMini}>TYPE</button>
                 <button onClick={()=>copierPrecedente(p)} title="Recopier la semaine précédente sur les jours vides" style={btnMini}>S-1</button>
                 {enAttente.length>0 && <button onClick={()=>validerIds(enAttente)} title={`Valider toute sa semaine (${enAttente.length} jour(s)/ligne(s) en attente)`} style={{...btnMini,background:C.vert,color:"#fff",borderColor:C.vert}}>✓ SEMAINE ({enAttente.length})</button>}
               </div></td>}
@@ -2783,6 +2828,26 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
       </div>
       {msg && <div style={{marginTop:10,padding:"9px 12px",background:C.papier,border:`1px solid ${C.ligne}`,fontSize:13}} role="status">{msg}</div>}
     </Section>
+
+    {noteEd && (() => {
+      const pers = personnes.find(p => p.id === noteEd.pid) || salDe(noteEd.pid) || {nom: noteEd.pid};
+      return <div role="dialog" aria-label="Note pour la paie"
+        style={{position:"fixed",zIndex:51,width:316,background:C.papier,border:`1.5px solid ${C.encre}`,boxShadow:"0 8px 28px rgba(0,0,0,.22)",padding:14,...noteEd.pos}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,marginBottom:8}}>
+          <div><div style={{fontFamily:FT,fontWeight:800,fontSize:14}}>📝 {pers.nom}</div><div style={{fontSize:12,color:C.gris}}>{jourEnClair(noteEd.iso)}</div></div>
+          <button onClick={()=>setNoteEd(null)} title="Fermer (Échap)" style={{border:"none",background:"transparent",cursor:"pointer",fontSize:16}}>✕</button>
+        </div>
+        <textarea value={noteEd.texte} autoFocus rows={4} maxLength={500} placeholder="Note libre pour la paie, ex. : Pas de panier"
+          onChange={e=>{const v=e.target.value; setNoteEd(n=>n&&{...n,texte:v});}}
+          onKeyDown={e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)) enregistrerNote(noteEd.pid,noteEd.iso,noteEd.texte); }}
+          style={{...inputStyle,width:"100%",boxSizing:"border-box",fontSize:13,resize:"vertical",fontFamily:"inherit"}}/>
+        <div style={{fontSize:11,color:C.gris,margin:"4px 0 10px"}}>Visible par la direction seulement. Reprise dans l'<b>État de paie</b> du mois.</div>
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+          {noteDe(noteEd.pid,noteEd.iso) && <Btn variant="ghost" onClick={()=>enregistrerNote(noteEd.pid,noteEd.iso,"")}>SUPPRIMER</Btn>}
+          <Btn onClick={()=>enregistrerNote(noteEd.pid,noteEd.iso,noteEd.texte)}>✓ ENREGISTRER</Btn>
+        </div>
+      </div>;
+    })()}
 
     {edit && (() => {
       const ls = lignes(edit.pid, edit.iso);
@@ -3128,7 +3193,7 @@ function OngletPointages({auj,pointagesTous,setPointages,chantiers,setChantiers,
   };
 
   // ---- Ajouter un pointage (n'importe qui, n'importe quel jour) ----
-  const vide = {salarie:"",chantier:"",debut:"07:30",fin:"16:30",pause:60,deplacement:false,commentaire:"",motif:"",confirme:false,moisPaie:""};
+  const vide = {salarie:"",chantier:"",debut:"08:00",fin:"16:00",pause:60,deplacement:false,commentaire:"",motif:"",confirme:false,moisPaie:""};
   const moisCourant = auj.slice(0,7);
   // Date d'un mois déjà clos : payée sur le mois en cours, sauf choix contraire.
   const moisPaieAjout = (a) => !a || !a.date || a.date.slice(0,7) >= moisCourant ? "" : (a.moisPaie || moisCourant);
@@ -4417,10 +4482,14 @@ function OngletEtatPaie({pointages,absences,salaries,setSalaries,infoPeriode,onC
   const enregistrerMatricule=(s,val)=>{ val=String(val).trim(); if(val===(s.matricule||"")) return;
     setSalaries(salaries.map(x=>x.id===s.id?{...x,matricule:val}:x)); };
   const valeur=(c,l)=>l[1]==="auto"?fmtNb(l[2](c.x)):saisie(c.s,l[1]);
+  // Notes libres posées sur les cases de la grille des heures (paie[mois].notes)
+  const notesDe=(s)=>Object.entries((((s.paie||{})[mois]||{}).notes)||{}).filter(([,t])=>t).sort(([a],[b])=>a<b?-1:1)
+    .map(([iso,t])=>`${iso.slice(8)}/${iso.slice(5,7)} : ${t}`);
   const exporter=()=>{
     const q=(v)=>`"${String(v??"").replace(/"/g,'""')}"`;
     const lignes=[["NOM",...cols.map(c=>c.s.nom)],["MATRICULE",...cols.map(c=>c.s.matricule||"")],
-                  ...LIGNES_ETAT.map(l=>[l[0],...cols.map(c=>valeur(c,l))])];
+                  ...LIGNES_ETAT.map(l=>[l[0],...cols.map(c=>valeur(c,l))]),
+                  ["Notes",...cols.map(c=>notesDe(c.s).join(" | "))]];
     const csv="\ufeff"+lignes.map(r=>r.map(q).join(";")).join("\r\n");
     const a=document.createElement("a");
     a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
@@ -4456,6 +4525,8 @@ function OngletEtatPaie({pointages,absences,salaries,setSalaries,infoPeriode,onC
               : <td key={c.s.id} style={cel}><input defaultValue={saisie(c.s,l[1])} key={mois+saisie(c.s,l[1])}
                   onBlur={e=>enregistrer(c.s,l[1],e.target.value)} onKeyDown={e=>{if(e.key==="Enter")e.target.blur();}}
                   inputMode={l[1]==="ventilMO"?"text":"decimal"} style={champ}/></td>)}</tr>))}
+            <tr><td style={tete} title="Notes posées sur les cases de la Grille des heures (bouton 📝)">📝 Notes</td>{cols.map(c=>{const n=notesDe(c.s);
+              return <td key={c.s.id} style={{...cel,textAlign:"left",verticalAlign:"top",fontSize:11,lineHeight:1.35,background:n.length?"#FFFBEA":undefined}}>{n.map((t,i)=><div key={i}>{t}</div>)}</td>;})}</tr>
           </tbody>
         </table>
       </div>}
