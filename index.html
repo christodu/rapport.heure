@@ -3757,9 +3757,15 @@ function OngletGrille({
     } else {
       debut = lu.debut;
       fin = lu.fin;
-      pause = l[0] ? Number(l[0].pause) || 0 : _min(fin) - _min(debut) > 360 ? GRILLE_TYPE.pause : 0;
+      // Poste de nuit (21:30-05:30) : la fin tombe le lendemain.
+      const amplitude = (_min(fin) - _min(debut) + 1440) % 1440 || 1440;
+      pause = l[0] ? Number(l[0].pause) || 0 : amplitude > 360 ? GRILLE_TYPE.pause : 0;
     }
-    const h = Math.max(0, (_min(fin) - _min(debut) - pause) / 60);
+    const h = calcHeures({
+      debut,
+      fin,
+      pause
+    });
     if (h > 10 && !window.confirm(`${fmtH(h)} pour ${nom} le ${jourEnClair(iso)} : c'est plus que le maximum légal de 10 h par jour. Enregistrer quand même ?`)) return;
     if (l[0]) {
       const id = l[0].id;
@@ -4088,9 +4094,14 @@ function OngletGrille({
         window.alert("Début et fin : heures au format 07:30.");
         return;
       }
-      const h = (_min(f.fin) - _min(f.debut) - (Number(f.pause) || 0)) / 60;
+      // Poste de nuit : la fin peut tomber le lendemain (21:30 → 05:30), comme partout ailleurs (calcHeures).
+      const h = calcHeures({
+        debut: f.debut,
+        fin: f.fin,
+        pause: Number(f.pause) || 0
+      });
       if (h <= 0) {
-        window.alert(`La fin (${f.fin}) doit être après le début (${f.debut}), pause comprise.`);
+        window.alert(`${f.debut} → ${f.fin} avec ${Number(f.pause) || 0} min de pause : il ne reste aucune heure travaillée.`);
         return;
       }
       if (h > 10 && !window.confirm(`${fmtH(h)} pour ${nom} le ${jourEnClair(edit.iso)} : plus que le maximum légal de 10 h. Enregistrer quand même ?`)) return;
@@ -5361,7 +5372,11 @@ function OngletGrille({
           style: {
             color: C.encre
           }
-        }, fmtH(Math.max(0, (_min(f.fin) - _min(f.debut) - (Number(f.pause) || 0)) / 60))), x.valide ? " · validé" : " · à valider"));
+        }, fmtH(/^\d{1,2}:\d{2}$/.test(f.debut) && /^\d{1,2}:\d{2}$/.test(f.fin) ? Math.max(0, calcHeures({
+          debut: f.debut,
+          fin: f.fin,
+          pause: Number(f.pause) || 0
+        })) : 0)), x.valide ? " · validé" : " · à valider"));
       }), /*#__PURE__*/React.createElement("button", {
         onClick: () => setEdit(e => ({
           ...e,
