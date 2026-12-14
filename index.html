@@ -237,6 +237,7 @@
 
     /* ── Print ────────────────────────────────────────── */
     @media print {
+      .grille-heures { max-height: none !important; overflow: visible !important; }  /* grille imprimée en entier */
       header, footer, .no-print { display: none !important; }
       body { background: white !important; background-image: none !important; }
       main { padding: 0 !important; max-width: 100% !important; }
@@ -3429,6 +3430,7 @@ function VueAdmin({
     chantiers: chantiers,
     setChantiers: setChantiers,
     salaries: salaries,
+    setSalaries: setSalaries,
     interimaires: interimaires,
     absences: absences,
     setAbsences: setAbsences,
@@ -3511,8 +3513,8 @@ function VueAdmin({
  * L'onglet Pointages montre UNE journée : pour voir la semaine d'un salarié,
  * il fallait ouvrir sept écrans. Ici, une ligne par personne, une colonne
  * par jour, et l'on tape les heures directement dans la case :
- *   « 8 » ou « 7h30 » → heures de travail (début 07:30, pause 1 h ajoutée) ;
- *   « 7:30-16:30 »    → horaires exacts (pause 1 h si la journée dépasse 6 h) ;
+ *   « 7 » ou « 7h30 » → heures de travail (début 08:00, pause 1 h ajoutée) ;
+ *   « 8:00-16:00 »    → horaires exacts (pause 1 h si la journée dépasse 6 h) ;
  *   case vidée        → lignes du jour supprimées (après confirmation).
  * Un clic sur le nom du jour ou sur « ⋯ » ouvre le détail : chantier,
  * horaires, pause, logement, validation — une ligne par chantier.
@@ -3522,10 +3524,10 @@ function VueAdmin({
  */
 const _cleNom = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const GRILLE_TYPE = {
-  debut: "07:30",
-  fin: "16:30",
+  debut: "08:00",
+  fin: "16:00",
   pause: 60
-};
+}; // horaires par défaut (14/12/2026)
 const _isoPlus = (iso, n) => {
   const d = new Date(iso + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() + n);
@@ -3587,6 +3589,7 @@ function OngletGrille({
   chantiers,
   setChantiers,
   salaries,
+  setSalaries,
   interimaires,
   absences,
   setAbsences,
@@ -3601,6 +3604,7 @@ function OngletGrille({
   const [detail, setDetail] = useState(null); // {pid, iso}
   const [msg, setMsg] = useState("");
   const [edit, setEdit] = useState(null); // fenêtre d'édition d'une case (voir plus bas)
+  const [noteEd, setNoteEd] = useState(null); // note libre d'une case : {pid, iso, texte, pos}
   const minuterieClic = React.useRef(null);
   const refEdit = React.useRef(null);
 
@@ -3718,7 +3722,7 @@ function OngletGrille({
     const lu = lireSaisieGrille(txt);
     const nom = (personnes.find(p => p.id === pid) || {}).nom || pid;
     if (!lu) {
-      setMsg(`« ${txt} » n'est pas compris. Tapez par exemple 8, 7h30 ou 7:30-16:30.`);
+      setMsg(`« ${txt} » n'est pas compris. Tapez par exemple 7, 7h30 ou 8:00-16:00.`);
       return;
     }
     if (lu.vide) {
@@ -3899,6 +3903,72 @@ function OngletGrille({
       typeAbs: "MAL"
     });
   };
+  // ── Notes libres pour la paie (14/12/2026) ──
+  // Une note par case (salarié + jour), ex. « Pas de panier le 30/11 ». Rangée
+  // dans salarie.paie[mois].notes[jour] : réservée à la direction (le serveur
+  // retire « paie » de tout ce qu'un chef ou un salarié reçoit) et reprise
+  // dans l'État de paie du mois. Les intérimaires n'ont pas d'état de paie.
+  const salDe = pid => (salaries || []).find(x => x.id === pid);
+  const noteDe = (pid, iso) => {
+    const x = salDe(pid);
+    return x ? String((((x.paie || {})[iso.slice(0, 7)] || {}).notes || {})[iso] || "") : "";
+  };
+  const ouvrirNote = (pid, iso, el) => {
+    const r = el.getBoundingClientRect(),
+      H = window.innerHeight,
+      W = window.innerWidth;
+    const pos = {
+      left: Math.max(8, Math.min(r.left, W - 332))
+    };
+    if (r.bottom + 240 > H && r.top > H / 2) pos.bottom = H - r.top + 4;else pos.top = r.bottom + 4;
+    setEdit(null);
+    setDetail(null);
+    setNoteEd({
+      pid,
+      iso,
+      texte: noteDe(pid, iso),
+      pos
+    });
+  };
+  const enregistrerNote = (pid, iso, texte) => {
+    const x = salDe(pid);
+    if (!x) return;
+    texte = String(texte || "").trim();
+    if (texte === noteDe(pid, iso)) {
+      setNoteEd(null);
+      return;
+    }
+    const m = iso.slice(0, 7);
+    setSalaries(prev => prev.map(y => {
+      if (y.id !== pid) return y;
+      const paie = {
+          ...(y.paie || {})
+        },
+        pm = {
+          ...(paie[m] || {})
+        },
+        notes = {
+          ...(pm.notes || {})
+        };
+      if (texte) notes[iso] = texte;else delete notes[iso];
+      if (Object.keys(notes).length) pm.notes = notes;else delete pm.notes;
+      paie[m] = pm;
+      return {
+        ...y,
+        paie
+      };
+    }));
+    setNoteEd(null);
+    setMsg(`${x.nom}, ${jourEnClair(iso)} : ${texte ? "note enregistrée (reprise dans l'État de paie)" : "note supprimée"}.`);
+  };
+  React.useEffect(() => {
+    if (!noteEd) return;
+    const touche = e => {
+      if (e.key === "Escape") setNoteEd(null);
+    };
+    window.addEventListener("keydown", touche);
+    return () => window.removeEventListener("keydown", touche);
+  }, [!!noteEd]);
   const clicCase = (ev, pid, iso) => {
     ev.stopPropagation();
     if (ev.detail > 1) {
@@ -4328,7 +4398,11 @@ function OngletGrille({
     background: C.fond,
     textAlign: "center",
     whiteSpace: "nowrap",
-    cursor: "default"
+    cursor: "default",
+    position: "sticky",
+    top: 0,
+    zIndex: 2,
+    boxShadow: `inset 0 -1.5px 0 ${C.encre}`
   };
   const nomS = {
     position: "sticky",
@@ -4446,7 +4520,7 @@ function OngletGrille({
       marginBottom: 10,
       lineHeight: 1.6
     }
-  }, "Case sans heures (oubli du chef) : ", /*#__PURE__*/React.createElement("b", null, "+ AJOUTER"), " pour choisir le chantier et les horaires, ou tapez directement dans la case : ", /*#__PURE__*/React.createElement("b", null, "8"), " ou ", /*#__PURE__*/React.createElement("b", null, "7h30"), " (heures travaillées, début 07:30 et pause 1 h ajoutée) ou ", /*#__PURE__*/React.createElement("b", null, "7:30-16:30"), ". Vider une case (ou ", /*#__PURE__*/React.createElement("b", null, "🗑 Supprimer cette journée"), " dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case : ", /*#__PURE__*/React.createElement("b", null, "📚 Journée de formation"), " (journée de travail avec 1 panier) ou ", /*#__PURE__*/React.createElement("b", null, "journée d'absence"), " (maladie, congé…).", /*#__PURE__*/React.createElement("b", null, "Cliquez sur le client / l'adresse"), " d'une case pour changer le chantier, les horaires, ou corriger le nom du client ou de l'adresse ; ", /*#__PURE__*/React.createElement("b", null, "⋯"), " ouvre le détail complet (logement, lignes). ", /*#__PURE__*/React.createElement("b", null, "📋"), " copie une journée, ", /*#__PURE__*/React.createElement("b", null, "COLLER"), " la recopie dans une autre case (ou Ctrl+C / Ctrl+V dans la case). ", /*#__PURE__*/React.createElement("b", null, "Double-cliquez sur une case pour la valider"), " (elle passe au vert ; double-cliquez à nouveau pour annuler). Le bouton ", /*#__PURE__*/React.createElement("b", null, "✓"), " d'une ligne valide toute sa semaine. Toute saisie faite ici est enregistrée ", /*#__PURE__*/React.createElement("b", null, "validée"), ", au nom de la direction."), pressePapier && /*#__PURE__*/React.createElement("div", {
+  }, "Case sans heures (oubli du chef) : ", /*#__PURE__*/React.createElement("b", null, "+ AJOUTER"), " pour choisir le chantier et les horaires, ou tapez directement dans la case : ", /*#__PURE__*/React.createElement("b", null, "7"), " ou ", /*#__PURE__*/React.createElement("b", null, "7h30"), " (heures travaillées, début 08:00 et pause 1 h ajoutée) ou ", /*#__PURE__*/React.createElement("b", null, "8:00-16:00"), ". Vider une case (ou ", /*#__PURE__*/React.createElement("b", null, "🗑 Supprimer cette journée"), " dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case : ", /*#__PURE__*/React.createElement("b", null, "📚 Journée de formation"), " (journée de travail avec 1 panier) ou ", /*#__PURE__*/React.createElement("b", null, "journée d'absence"), " (maladie, congé…).", /*#__PURE__*/React.createElement("b", null, "Cliquez sur le client / l'adresse"), " d'une case pour changer le chantier, les horaires, ou corriger le nom du client ou de l'adresse ; ", /*#__PURE__*/React.createElement("b", null, "⋯"), " ouvre le détail complet (logement, lignes). ", /*#__PURE__*/React.createElement("b", null, "📋"), " copie une journée, ", /*#__PURE__*/React.createElement("b", null, "COLLER"), " la recopie dans une autre case (ou Ctrl+C / Ctrl+V dans la case). ", /*#__PURE__*/React.createElement("b", null, "Double-cliquez sur une case pour la valider"), " (elle passe au vert ; double-cliquez à nouveau pour annuler). Le bouton ", /*#__PURE__*/React.createElement("b", null, "✓"), " d'une ligne valide toute sa semaine. ", /*#__PURE__*/React.createElement("b", null, "📝"), " (en bas de chaque case d'un salarié) ajoute une ", /*#__PURE__*/React.createElement("b", null, "note libre pour la paie"), " (ex. « Pas de panier »), reprise dans l'État de paie. Toute saisie faite ici est enregistrée ", /*#__PURE__*/React.createElement("b", null, "validée"), ", au nom de la direction."), pressePapier && /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 10,
@@ -4479,7 +4553,8 @@ function OngletGrille({
     style: {
       background: C.papier,
       border: `1.5px solid ${C.encre}`,
-      overflowX: "auto"
+      overflow: "auto",
+      maxHeight: "calc(100vh - 110px)"
     }
   }, /*#__PURE__*/React.createElement("table", {
     style: {
@@ -4493,7 +4568,9 @@ function OngletGrille({
     style: {
       ...thS,
       ...nomS,
-      background: C.fond
+      background: C.fond,
+      top: 0,
+      zIndex: 3
     }
   }, "PERSONNE"), jours.map(iso => /*#__PURE__*/React.createElement("th", {
     key: iso,
@@ -4552,11 +4629,13 @@ function OngletGrille({
       const ouvert = detail && detail.pid === p.id && detail.iso === iso;
       const hNuit = l.length ? nuit(p.id, iso) : 0;
       const titreCase = l.length ? l.map(x => `${x.debut}–${x.fin} · ${libelleChantier(chantiers.find(c => c.id === x.chantier))}${nuitLigne(x) > 0 ? ` · 🌙 ${fmtH(nuitLigne(x))} de nuit` : ""}${x.valide ? "" : " (à valider)"}`).join("\n") : abs ? libelleAbsence(abs) : nomFerie(iso) || jourEnClair(iso);
+      const estSal = p._t !== "I",
+        note = estSal ? noteDe(p.id, iso) : "";
       const coulCh = ch && ch.couleur ? ch.couleur : null;
       const autres = l.length > 1 ? l.slice(1).map(x => chantiers.find(c => c.id === x.chantier)).filter(Boolean) : [];
       return /*#__PURE__*/React.createElement("td", {
         key: iso,
-        title: titreCase,
+        title: titreCase + (note ? `\n📝 ${note}` : ""),
         onDoubleClick: ev => {
           clearTimeout(minuterieClic.current);
           basculerValidation(p.id, iso, ev);
@@ -4761,13 +4840,27 @@ function OngletGrille({
           fontWeight: 800,
           pointerEvents: "none"
         }
-      }, "✓"), !mois && (l.length > 0 || pressePapier && e !== "futur") && /*#__PURE__*/React.createElement("div", {
+      }, "✓"), mois && note && /*#__PURE__*/React.createElement("span", {
+        onClick: ev => {
+          ev.stopPropagation();
+          ouvrirNote(p.id, iso, ev.currentTarget.closest("td"));
+        },
+        title: `📝 ${note}`,
+        style: {
+          position: "absolute",
+          top: 0,
+          right: 1,
+          fontSize: 9,
+          lineHeight: 1,
+          cursor: "pointer"
+        }
+      }, "📝"), !mois && (l.length > 0 || pressePapier && e !== "futur") && /*#__PURE__*/React.createElement("div", {
         style: {
           display: "flex",
           gap: 4,
           alignItems: "center",
           height: 16,
-          padding: "0 18px 2px 3px"
+          padding: "0 40px 2px 3px"
         }
       }, l.length > 0 && /*#__PURE__*/React.createElement("button", {
         onClick: ev => {
@@ -4801,7 +4894,26 @@ function OngletGrille({
           padding: "1px 4px",
           lineHeight: 1.2
         }
-      }, "COLLER"))));
+      }, "COLLER"))), !mois && estSal && /*#__PURE__*/React.createElement("button", {
+        onClick: ev => {
+          ev.stopPropagation();
+          ouvrirNote(p.id, iso, ev.currentTarget.closest("td"));
+        },
+        onDoubleClick: ev => ev.stopPropagation(),
+        title: note ? `📝 ${note}\n(cliquer pour modifier)` : "Ajouter une note pour la paie (ex. « Pas de panier »)",
+        style: {
+          position: "absolute",
+          bottom: 1,
+          right: 18,
+          border: note ? `1px solid ${C.orange}` : "none",
+          background: note ? C.jaune : "transparent",
+          cursor: "pointer",
+          fontSize: 10.5,
+          padding: "0 2px",
+          lineHeight: 1.2,
+          opacity: note ? 1 : .45
+        }
+      }, "📝"));
     }), /*#__PURE__*/React.createElement("td", {
       style: {
         textAlign: "center",
@@ -4835,7 +4947,7 @@ function OngletGrille({
       }
     }, /*#__PURE__*/React.createElement("button", {
       onClick: () => semaineType(p),
-      title: "Remplir les jours vides (lun → ven) en horaires types 07:30–16:30, pause 1 h, sur son dernier chantier",
+      title: "Remplir les jours vides (lun → ven) en horaires types 08:00–16:00, pause 1 h, sur son dernier chantier",
       style: btnMini
     }, "TYPE"), /*#__PURE__*/React.createElement("button", {
       onClick: () => copierPrecedente(p),
@@ -4921,7 +5033,94 @@ function OngletGrille({
       fontSize: 13
     },
     role: "status"
-  }, msg)), edit && (() => {
+  }, msg)), noteEd && (() => {
+    const pers = personnes.find(p => p.id === noteEd.pid) || salDe(noteEd.pid) || {
+      nom: noteEd.pid
+    };
+    return /*#__PURE__*/React.createElement("div", {
+      role: "dialog",
+      "aria-label": "Note pour la paie",
+      style: {
+        position: "fixed",
+        zIndex: 51,
+        width: 316,
+        background: C.papier,
+        border: `1.5px solid ${C.encre}`,
+        boxShadow: "0 8px 28px rgba(0,0,0,.22)",
+        padding: 14,
+        ...noteEd.pos
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "flex-start",
+        gap: 8,
+        marginBottom: 8
+      }
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontFamily: FT,
+        fontWeight: 800,
+        fontSize: 14
+      }
+    }, "📝 ", pers.nom), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 12,
+        color: C.gris
+      }
+    }, jourEnClair(noteEd.iso))), /*#__PURE__*/React.createElement("button", {
+      onClick: () => setNoteEd(null),
+      title: "Fermer (Échap)",
+      style: {
+        border: "none",
+        background: "transparent",
+        cursor: "pointer",
+        fontSize: 16
+      }
+    }, "✕")), /*#__PURE__*/React.createElement("textarea", {
+      value: noteEd.texte,
+      autoFocus: true,
+      rows: 4,
+      maxLength: 500,
+      placeholder: "Note libre pour la paie, ex. : Pas de panier",
+      onChange: e => {
+        const v = e.target.value;
+        setNoteEd(n => n && {
+          ...n,
+          texte: v
+        });
+      },
+      onKeyDown: e => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) enregistrerNote(noteEd.pid, noteEd.iso, noteEd.texte);
+      },
+      style: {
+        ...inputStyle,
+        width: "100%",
+        boxSizing: "border-box",
+        fontSize: 13,
+        resize: "vertical",
+        fontFamily: "inherit"
+      }
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11,
+        color: C.gris,
+        margin: "4px 0 10px"
+      }
+    }, "Visible par la direction seulement. Reprise dans l'", /*#__PURE__*/React.createElement("b", null, "État de paie"), " du mois."), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: 8,
+        justifyContent: "flex-end"
+      }
+    }, noteDe(noteEd.pid, noteEd.iso) && /*#__PURE__*/React.createElement(Btn, {
+      variant: "ghost",
+      onClick: () => enregistrerNote(noteEd.pid, noteEd.iso, "")
+    }, "SUPPRIMER"), /*#__PURE__*/React.createElement(Btn, {
+      onClick: () => enregistrerNote(noteEd.pid, noteEd.iso, noteEd.texte)
+    }, "✓ ENREGISTRER")));
+  })(), edit && (() => {
     const ls = lignes(edit.pid, edit.iso);
     const pers = personnes.find(p => p.id === edit.pid) || {
       nom: edit.pid
@@ -6134,8 +6333,8 @@ function OngletPointages({
   const vide = {
     salarie: "",
     chantier: "",
-    debut: "07:30",
-    fin: "16:30",
+    debut: "08:00",
+    fin: "16:00",
     pause: 60,
     deplacement: false,
     commentaire: "",
@@ -10960,9 +11159,11 @@ function OngletEtatPaie({
     } : x));
   };
   const valeur = (c, l) => l[1] === "auto" ? fmtNb(l[2](c.x)) : saisie(c.s, l[1]);
+  // Notes libres posées sur les cases de la grille des heures (paie[mois].notes)
+  const notesDe = s => Object.entries(((s.paie || {})[mois] || {}).notes || {}).filter(([, t]) => t).sort(([a], [b]) => a < b ? -1 : 1).map(([iso, t]) => `${iso.slice(8)}/${iso.slice(5, 7)} : ${t}`);
   const exporter = () => {
     const q = v => `"${String(v !== null && v !== void 0 ? v : "").replace(/"/g, '""')}"`;
-    const lignes = [["NOM", ...cols.map(c => c.s.nom)], ["MATRICULE", ...cols.map(c => c.s.matricule || "")], ...LIGNES_ETAT.map(l => [l[0], ...cols.map(c => valeur(c, l))])];
+    const lignes = [["NOM", ...cols.map(c => c.s.nom)], ["MATRICULE", ...cols.map(c => c.s.matricule || "")], ...LIGNES_ETAT.map(l => [l[0], ...cols.map(c => valeur(c, l))]), ["Notes", ...cols.map(c => notesDe(c.s).join(" | "))]];
     const csv = "\ufeff" + lignes.map(r => r.map(q).join(";")).join("\r\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], {
@@ -11111,7 +11312,25 @@ function OngletEtatPaie({
     },
     inputMode: l[1] === "ventilMO" ? "text" : "decimal",
     style: champ
-  })))))))));
+  }))))), /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", {
+    style: tete,
+    title: "Notes posées sur les cases de la Grille des heures (bouton 📝)"
+  }, "📝 Notes"), cols.map(c => {
+    const n = notesDe(c.s);
+    return /*#__PURE__*/React.createElement("td", {
+      key: c.s.id,
+      style: {
+        ...cel,
+        textAlign: "left",
+        verticalAlign: "top",
+        fontSize: 11,
+        lineHeight: 1.35,
+        background: n.length ? "#FFFBEA" : undefined
+      }
+    }, n.map((t, i) => /*#__PURE__*/React.createElement("div", {
+      key: i
+    }, t)));
+  }))))));
 }
 
 // ---- Onglet Archives ----
