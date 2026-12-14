@@ -2372,9 +2372,11 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
       fin = _hm(_min(debut) + lu.heures * 60 + pause);
     } else {
       debut = lu.debut; fin = lu.fin;
-      pause = l[0] ? (Number(l[0].pause) || 0) : ((_min(fin) - _min(debut)) > 360 ? GRILLE_TYPE.pause : 0);
+      // Poste de nuit (21:30-05:30) : la fin tombe le lendemain.
+      const amplitude = ((_min(fin) - _min(debut)) + 1440) % 1440 || 1440;
+      pause = l[0] ? (Number(l[0].pause) || 0) : (amplitude > 360 ? GRILLE_TYPE.pause : 0);
     }
-    const h = Math.max(0, (_min(fin) - _min(debut) - pause) / 60);
+    const h = calcHeures({ debut, fin, pause });
     if (h > 10 && !window.confirm(`${fmtH(h)} pour ${nom} le ${jourEnClair(iso)} : c'est plus que le maximum légal de 10 h par jour. Enregistrer quand même ?`)) return;
     if (l[0]) {
       const id = l[0].id;
@@ -2549,8 +2551,9 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
       if (!x && !f.nouveau) continue;
       if (!f.chantier) { window.alert("Choisissez le chantier."); return; }
       if (!/^\d{1,2}:\d{2}$/.test(f.debut) || !/^\d{1,2}:\d{2}$/.test(f.fin)) { window.alert("Début et fin : heures au format 07:30."); return; }
-      const h = (_min(f.fin) - _min(f.debut) - (Number(f.pause) || 0)) / 60;
-      if (h <= 0) { window.alert(`La fin (${f.fin}) doit être après le début (${f.debut}), pause comprise.`); return; }
+      // Poste de nuit : la fin peut tomber le lendemain (21:30 → 05:30), comme partout ailleurs (calcHeures).
+      const h = calcHeures({ debut: f.debut, fin: f.fin, pause: Number(f.pause) || 0 });
+      if (h <= 0) { window.alert(`${f.debut} → ${f.fin} avec ${Number(f.pause) || 0} min de pause : il ne reste aucune heure travaillée.`); return; }
       if (h > 10 && !window.confirm(`${fmtH(h)} pour ${nom} le ${jourEnClair(edit.iso)} : plus que le maximum légal de 10 h. Enregistrer quand même ?`)) return;
       if (!x) { ajouts.push(nouvelleLigne(edit.pid, edit.iso, f.debut, f.fin, Math.max(0, Number(f.pause) || 0), f.chantier,
                   { commentaire: ls.length ? "Ajout direction (grille)" : "Oubli de pointage — ajouté par la direction (grille)" }));
@@ -2887,7 +2890,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
               <div><label style={lab}>FIN</label><input type="time" value={f.fin} onChange={e=>majF(x.id,{fin:e.target.value})} style={{...inp,width:104}}/></div>
               <div><label style={lab}>PAUSE (MIN)</label><input type="number" min="0" step="15" value={f.pause} onChange={e=>majF(x.id,{pause:e.target.value})} style={{...inp,width:80}}/></div>
             </div>
-            {f.debut && f.fin && <div style={{fontSize:12,color:C.gris,marginTop:4}}>Soit <b style={{color:C.encre}}>{fmtH(Math.max(0,(_min(f.fin)-_min(f.debut)-(Number(f.pause)||0))/60))}</b>{x.valide?" · validé":" · à valider"}</div>}
+            {f.debut && f.fin && <div style={{fontSize:12,color:C.gris,marginTop:4}}>Soit <b style={{color:C.encre}}>{fmtH(/^\d{1,2}:\d{2}$/.test(f.debut)&&/^\d{1,2}:\d{2}$/.test(f.fin)?Math.max(0,calcHeures({debut:f.debut,fin:f.fin,pause:Number(f.pause)||0})):0)}</b>{x.valide?" · validé":" · à valider"}</div>}
           </div>; })}
           <button onClick={()=>setEdit(e=>({...e,f:{...e.f,["__n"+(Object.keys(e.f).length+1)+"_"+Date.now()]:ligneVierge(e.pid,e.iso)}}))}
             style={{border:"none",background:"transparent",color:C.bleu,cursor:"pointer",fontSize:12,padding:"8px 0 0",textDecoration:"underline"}}>+ Ajouter une ligne (autre chantier le même jour)</button>
