@@ -505,6 +505,8 @@ function ecartLettres(a, b) {
   }
   return prec[n];
 }
+// Deux écritures d'une même ville : accents, majuscules et tirets ne comptent pas.
+const cleVille = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const clientsProches = (nom, liste) => {
   const k = cleClient(nom);
   if (k.length < 2) return [];
@@ -857,8 +859,8 @@ function majorationsEnPlus(base, ajout) {
 //  Passé ce délai, seule la direction peut saisir — en connaissance de
 //  cause, avec le chef au téléphone.
 // ============================================================
-const ETAPES = ["Date", "Client", "Adresse du chantier", "Mes heures", "Mes intérimaires", "Vérifier et envoyer"];
-const ETAPES_MANQUE = ["Vous êtes noté absent ce jour-là : choisissez un autre jour, ou voyez la direction.", "Choisissez le client pour continuer.", "Choisissez l'adresse du chantier pour continuer.", "Indiquez des horaires valables pour continuer.", "", ""];
+const ETAPES = ["Date", "Client", "Ville du chantier", "Mes heures", "Mes intérimaires", "Vérifier et envoyer"];
+const ETAPES_MANQUE = ["Vous êtes noté absent ce jour-là : choisissez un autre jour, ou voyez la direction.", "Choisissez le client pour continuer.", "Indiquez la ville du chantier pour continuer.", "Indiquez des horaires valables pour continuer.", "", ""];
 const JOURS_SAISIE = 6; // aujourd'hui + 5 jours en arrière
 
 /** Date la plus ancienne qu'un chef peut encore saisir. */
@@ -3592,6 +3594,166 @@ function lireSaisieGrille(txt) {
   }
   return null;
 }
+
+// ── FENÊTRE POSÉE SUR LA GRILLE (28/12/2026) ──
+// S'ouvre près de la case, se déplace en la tirant par son titre, et reste TOUJOURS
+// entière dans l'écran : le milieu défile, le titre et les boutons (pied) restent visibles.
+function FenetreGrille({
+  ancre,
+  largeur,
+  etiquette,
+  titre,
+  sousTitre,
+  onFermer,
+  pied,
+  children
+}) {
+  const boite = React.useRef(null),
+    prise = React.useRef(null);
+  const [pos, setPos] = useState(null);
+  const borner = (g, h) => {
+    const b = boite.current,
+      W = document.documentElement.clientWidth || window.innerWidth,
+      H = window.innerHeight;
+    const l = b ? b.offsetWidth : largeur,
+      t = b ? b.offsetHeight : 0;
+    return {
+      left: Math.max(8, Math.min(g, W - l - 8)),
+      top: Math.max(8, Math.min(h, H - t - 8))
+    };
+  };
+  // Nouvelle case : sous elle s'il y a la place, sinon au-dessus, sinon au mieux.
+  React.useLayoutEffect(() => {
+    const t = boite.current ? boite.current.offsetHeight : 0;
+    const dessous = ancre.bas + 4 + t <= window.innerHeight - 8;
+    setPos(borner(ancre.gauche, dessous || ancre.haut - 4 - t < 8 ? ancre.bas + 4 : ancre.haut - 4 - t));
+  }, [ancre]);
+  // Le contenu grandit (ligne ajoutée) ou l'écran rétrécit : on la ramène dans l'écran.
+  useEffect(() => {
+    const recaler = () => setPos(p => {
+      if (!p) return p;
+      const n = borner(p.left, p.top);
+      return n.left === p.left && n.top === p.top ? p : n;
+    });
+    window.addEventListener("resize", recaler);
+    const o = typeof ResizeObserver === "function" && boite.current ? new ResizeObserver(recaler) : null;
+    if (o) o.observe(boite.current);
+    return () => {
+      window.removeEventListener("resize", recaler);
+      if (o) o.disconnect();
+    };
+  }, []);
+  const tirer = {
+    onPointerDown: e => {
+      if (e.button || e.target.closest("button")) return;
+      const b = boite.current.getBoundingClientRect();
+      prise.current = {
+        dx: e.clientX - b.left,
+        dy: e.clientY - b.top
+      };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      e.preventDefault();
+    },
+    onPointerMove: e => {
+      if (prise.current) setPos(borner(e.clientX - prise.current.dx, e.clientY - prise.current.dy));
+    },
+    onPointerUp: () => {
+      prise.current = null;
+    },
+    onPointerCancel: () => {
+      prise.current = null;
+    }
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    ref: boite,
+    role: "dialog",
+    "aria-label": etiquette,
+    style: {
+      position: "fixed",
+      zIndex: 51,
+      width: largeur,
+      maxWidth: "calc(100vw - 16px)",
+      maxHeight: "calc(100vh - 16px)",
+      boxSizing: "border-box",
+      display: "flex",
+      flexDirection: "column",
+      background: C.papier,
+      border: `1.5px solid ${C.encre}`,
+      boxShadow: "0 8px 28px rgba(0,0,0,.22)",
+      left: pos ? pos.left : ancre.gauche,
+      top: pos ? pos.top : 8,
+      visibility: pos ? "visible" : "hidden"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    ...tirer,
+    title: "Tirer ici pour déplacer la fenêtre",
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "flex-start",
+      gap: 8,
+      padding: "10px 14px",
+      background: C.fond,
+      borderBottom: `1px solid ${C.ligne}`,
+      cursor: "move",
+      touchAction: "none",
+      userSelect: "none",
+      WebkitUserSelect: "none",
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 8,
+      alignItems: "flex-start",
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    "aria-hidden": "true",
+    style: {
+      color: C.gris,
+      fontSize: 14,
+      lineHeight: 1.2
+    }
+  }, "⠿"), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontFamily: FT,
+      fontWeight: 800,
+      fontSize: 14
+    }
+  }, titre), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: C.gris
+    }
+  }, sousTitre))), /*#__PURE__*/React.createElement("button", {
+    onClick: onFermer,
+    title: "Fermer (Échap)",
+    "aria-label": "Fermer",
+    style: {
+      border: "none",
+      background: "transparent",
+      cursor: "pointer",
+      fontSize: 16
+    }
+  }, "✕")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: 14,
+      overflowY: "auto",
+      flex: "1 1 auto",
+      minHeight: 0
+    }
+  }, children), pied && /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: "10px 14px",
+      borderTop: `1px solid ${C.ligne}`,
+      background: C.papier,
+      flexShrink: 0
+    }
+  }, pied));
+}
 function OngletGrille({
   auj,
   pointagesTous,
@@ -3616,7 +3778,6 @@ function OngletGrille({
   const [edit, setEdit] = useState(null); // fenêtre d'édition d'une case (voir plus bas)
   const [noteEd, setNoteEd] = useState(null); // note libre d'une case : {pid, iso, texte, pos}
   const minuterieClic = React.useRef(null);
-  const refEdit = React.useRef(null);
 
   // ── Période affichée ──
   const jours = React.useMemo(() => {
@@ -3696,7 +3857,8 @@ function OngletGrille({
   // Chantier proposé : celui de la dernière journée connue de la personne
   const chantierDefaut = (pid, iso) => {
     const l = (pointagesTous || []).filter(p => p.salarie === pid && p.chantier && p.date <= iso).sort((a, b) => a.date < b.date ? 1 : -1);
-    return l[0] ? l[0].chantier : "";
+    // Un chantier fermé (retiré des listes) n'est jamais repris tout seul : on redemande le lieu.
+    return l[0] && chantiers.some(c => c.id === l[0].chantier && c.actif !== false) ? l[0].chantier : "";
   };
   const moisPaieDe = iso => iso.slice(0, 7) < auj.slice(0, 7) ? auj.slice(0, 7) : "";
   const nouvelleLigne = (pid, iso, debut, fin, pause, chantier, extra) => ({
@@ -3812,7 +3974,7 @@ function OngletGrille({
       return;
     }
     if (!ch) {
-      setMsg(`${p.nom} n'a encore aucun chantier : saisissez d'abord une journée, le chantier sera repris.`);
+      setMsg(`${p.nom} n'a pas de chantier en cours : saisissez d'abord une journée, le chantier sera repris.`);
       return;
     }
     if (!window.confirm(`${p.nom} : remplir ${l.length} jour(s) vide(s) en horaires types ${GRILLE_TYPE.debut}–${GRILLE_TYPE.fin} (pause 1 h) sur ${libelleChantier(chantiers.find(c => c.id === ch))} ?\n\n${l.map(jourEnClair).join("\n")}`)) return;
@@ -3880,6 +4042,7 @@ function OngletGrille({
     debut: GRILLE_TYPE.debut,
     fin: GRILLE_TYPE.fin,
     pause: GRILLE_TYPE.pause,
+    deplacement: false,
     nouveau: true
   });
   const ouvrirEdition = (pid, iso, el) => {
@@ -3888,27 +4051,31 @@ function OngletGrille({
       setMsg(`${jourEnClair(iso)} n'est pas encore passé : les heures se saisissent une fois la journée faite.`);
       return;
     }
-    const r = el.getBoundingClientRect(),
-      H = window.innerHeight,
-      W = window.innerWidth;
-    const pos = {
-      left: Math.max(8, Math.min(r.left, W - 372))
+    // La fenêtre reste ouverte tant qu'on ne la ferme pas : une saisie commencée n'est pas perdue sans le dire.
+    if (edit && JSON.stringify(edit.f) !== edit.f0 && !window.confirm("La fenêtre ouverte contient des changements non enregistrés.\n\nLes abandonner et ouvrir cette case ?")) return;
+    const r = el.getBoundingClientRect();
+    const f = l.length ? Object.fromEntries(l.map(x => [x.id, {
+      chantier: x.chantier || "",
+      debut: x.debut || "",
+      fin: x.fin || "",
+      pause: Number(x.pause) || 0,
+      deplacement: !!x.deplacement
+    }])) : {
+      "__n1": ligneVierge(pid, iso)
     };
-    if (r.bottom + 420 > H && r.top > H / 2) pos.bottom = H - r.top + 4;else pos.top = r.bottom + 4;
     setDetail(null);
+    setNoteEd(null);
     setEdit({
       pid,
       iso,
-      pos,
-      vue: "case",
-      f: l.length ? Object.fromEntries(l.map(x => [x.id, {
-        chantier: x.chantier || "",
-        debut: x.debut || "",
-        fin: x.fin || "",
-        pause: Number(x.pause) || 0
-      }])) : {
-        "__n1": ligneVierge(pid, iso)
+      pos: {
+        gauche: r.left,
+        haut: r.top,
+        bas: r.bottom
       },
+      vue: "case",
+      f,
+      f0: JSON.stringify(f),
       ch: null,
       nv: {
         client: "",
@@ -3930,20 +4097,19 @@ function OngletGrille({
     return x ? String((((x.paie || {})[iso.slice(0, 7)] || {}).notes || {})[iso] || "") : "";
   };
   const ouvrirNote = (pid, iso, el) => {
-    const r = el.getBoundingClientRect(),
-      H = window.innerHeight,
-      W = window.innerWidth;
-    const pos = {
-      left: Math.max(8, Math.min(r.left, W - 332))
-    };
-    if (r.bottom + 240 > H && r.top > H / 2) pos.bottom = H - r.top + 4;else pos.top = r.bottom + 4;
+    if (edit && JSON.stringify(edit.f) !== edit.f0 && !window.confirm("La fenêtre ouverte contient des changements non enregistrés.\n\nLes abandonner ?")) return;
+    const r = el.getBoundingClientRect();
     setEdit(null);
     setDetail(null);
     setNoteEd({
       pid,
       iso,
       texte: noteDe(pid, iso),
-      pos
+      pos: {
+        gauche: r.left,
+        haut: r.top,
+        bas: r.bottom
+      }
     });
   };
   const enregistrerNote = (pid, iso, texte) => {
@@ -3997,23 +4163,11 @@ function OngletGrille({
   };
   useEffect(() => {
     if (!edit) return;
-    const dehors = e => {
-      if (refEdit.current && !refEdit.current.contains(e.target)) setEdit(null);
-    };
     const touche = e => {
       if (e.key === "Escape") setEdit(null);
     };
-    const defile = e => {
-      if (!refEdit.current || !refEdit.current.contains(e.target)) setEdit(null);
-    };
-    document.addEventListener("mousedown", dehors);
     document.addEventListener("keydown", touche);
-    window.addEventListener("scroll", defile, true);
-    return () => {
-      document.removeEventListener("mousedown", dehors);
-      document.removeEventListener("keydown", touche);
-      window.removeEventListener("scroll", defile, true);
-    };
+    return () => document.removeEventListener("keydown", touche);
   }, [!!edit]);
   const majEdit = champs => setEdit(e => e && {
     ...e,
@@ -4117,15 +4271,17 @@ function OngletGrille({
       if (h > 10 && !window.confirm(`${fmtH(h)} pour ${nom} le ${jourEnClair(edit.iso)} : plus que le maximum légal de 10 h. Enregistrer quand même ?`)) return;
       if (!x) {
         ajouts.push(nouvelleLigne(edit.pid, edit.iso, f.debut, f.fin, Math.max(0, Number(f.pause) || 0), f.chantier, {
+          deplacement: !!f.deplacement,
           commentaire: ls.length ? "Ajout direction (grille)" : "Oubli de pointage — ajouté par la direction (grille)"
         }));
         continue;
       }
-      if (f.chantier !== x.chantier || f.debut !== x.debut || f.fin !== x.fin || (Number(f.pause) || 0) !== (Number(x.pause) || 0)) maj[x.id] = {
+      if (f.chantier !== x.chantier || f.debut !== x.debut || f.fin !== x.fin || (Number(f.pause) || 0) !== (Number(x.pause) || 0) || !!f.deplacement !== !!x.deplacement) maj[x.id] = {
         chantier: f.chantier,
         debut: f.debut,
         fin: f.fin,
-        pause: Math.max(0, Number(f.pause) || 0)
+        pause: Math.max(0, Number(f.pause) || 0),
+        deplacement: !!f.deplacement
       };
     }
     if (Object.keys(maj).length || ajouts.length) {
@@ -4258,7 +4414,7 @@ function OngletGrille({
     setMsg(`${nom}, ${jourEnClair(iso)} : absence retirée.`);
     return true;
   };
-  const clientsConnus = [...new Set(chantiers.map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const clientsConnus = [...new Set(chantiers.filter(c => c.actif !== false).map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const ouvrirCorrection = (chId, ligne) => {
     const c = chantiers.find(x => x.id === chId);
     if (!c) return;
@@ -4541,7 +4697,7 @@ function OngletGrille({
       marginBottom: 10,
       lineHeight: 1.6
     }
-  }, "Case sans heures (oubli du chef) : ", /*#__PURE__*/React.createElement("b", null, "+ AJOUTER"), " pour choisir le chantier et les horaires, ou tapez directement dans la case : ", /*#__PURE__*/React.createElement("b", null, "7"), " ou ", /*#__PURE__*/React.createElement("b", null, "7h30"), " (heures travaillées, début 08:00 et pause 1 h ajoutée) ou ", /*#__PURE__*/React.createElement("b", null, "8:00-16:00"), ". Vider une case (ou ", /*#__PURE__*/React.createElement("b", null, "🗑 Supprimer cette journée"), " dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case : ", /*#__PURE__*/React.createElement("b", null, "📚 Journée de formation"), " (journée de travail avec 1 panier) ou ", /*#__PURE__*/React.createElement("b", null, "journée d'absence"), " (maladie, congé…).", /*#__PURE__*/React.createElement("b", null, "Cliquez sur le client / l'adresse"), " d'une case pour changer le chantier, les horaires, ou corriger le nom du client ou de l'adresse ; ", /*#__PURE__*/React.createElement("b", null, "⋯"), " ouvre le détail complet (logement, lignes). ", /*#__PURE__*/React.createElement("b", null, "📋"), " copie une journée, ", /*#__PURE__*/React.createElement("b", null, "COLLER"), " la recopie dans une autre case (ou Ctrl+C / Ctrl+V dans la case). ", /*#__PURE__*/React.createElement("b", null, "Double-cliquez sur une case pour la valider"), " (elle passe au vert ; double-cliquez à nouveau pour annuler). Le bouton ", /*#__PURE__*/React.createElement("b", null, "✓"), " d'une ligne valide toute sa semaine. ", /*#__PURE__*/React.createElement("b", null, "📝"), " (en bas de chaque case d'un salarié) ajoute une ", /*#__PURE__*/React.createElement("b", null, "note libre pour la paie"), " (ex. « Pas de panier »), reprise dans l'État de paie. Toute saisie faite ici est enregistrée ", /*#__PURE__*/React.createElement("b", null, "validée"), ", au nom de la direction."), pressePapier && /*#__PURE__*/React.createElement("div", {
+  }, "Case sans heures (oubli du chef) : ", /*#__PURE__*/React.createElement("b", null, "+ AJOUTER"), " pour choisir le chantier et les horaires, ou tapez directement dans la case : ", /*#__PURE__*/React.createElement("b", null, "7"), " ou ", /*#__PURE__*/React.createElement("b", null, "7h30"), " (heures travaillées, début 08:00 et pause 1 h ajoutée) ou ", /*#__PURE__*/React.createElement("b", null, "8:00-16:00"), ". Vider une case (ou ", /*#__PURE__*/React.createElement("b", null, "🗑 Supprimer cette journée"), " dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case (elle se déplace en la tirant par son titre) : 🛏 ", /*#__PURE__*/React.createElement("b", null, "En déplacement"), ", ", /*#__PURE__*/React.createElement("b", null, "📚 Journée de formation"), " (journée de travail avec 1 panier) ou ", /*#__PURE__*/React.createElement("b", null, "journée d'absence"), " (maladie, congé…).", /*#__PURE__*/React.createElement("b", null, "Cliquez sur le client / l'adresse"), " d'une case pour changer le chantier, les horaires, ou corriger le nom du client ou de l'adresse ; ", /*#__PURE__*/React.createElement("b", null, "⋯"), " ouvre le détail complet (logement, lignes). ", /*#__PURE__*/React.createElement("b", null, "📋"), " copie une journée, ", /*#__PURE__*/React.createElement("b", null, "COLLER"), " la recopie dans une autre case (ou Ctrl+C / Ctrl+V dans la case). ", /*#__PURE__*/React.createElement("b", null, "Double-cliquez sur une case pour la valider"), " (elle passe au vert ; double-cliquez à nouveau pour annuler). Le bouton ", /*#__PURE__*/React.createElement("b", null, "✓"), " d'une ligne valide toute sa semaine. ", /*#__PURE__*/React.createElement("b", null, "📝"), " (en bas de chaque case d'un salarié) ajoute une ", /*#__PURE__*/React.createElement("b", null, "note libre pour la paie"), " (ex. « Pas de panier »), reprise dans l'État de paie. Toute saisie faite ici est enregistrée ", /*#__PURE__*/React.createElement("b", null, "validée"), ", au nom de la direction."), pressePapier && /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 10,
@@ -4648,8 +4804,9 @@ function OngletGrille({
       const ch = l[0] ? chantiers.find(c => c.id === l[0].chantier) : null;
       const val = saisies[cle] != null ? saisies[cle] : l.length ? _fmtCase(heures(p.id, iso)) : "";
       const ouvert = detail && detail.pid === p.id && detail.iso === iso;
-      const hNuit = l.length ? nuit(p.id, iso) : 0;
-      const titreCase = l.length ? l.map(x => `${x.debut}–${x.fin} · ${libelleChantier(chantiers.find(c => c.id === x.chantier))}${nuitLigne(x) > 0 ? ` · 🌙 ${fmtH(nuitLigne(x))} de nuit` : ""}${x.valide ? "" : " (à valider)"}`).join("\n") : abs ? libelleAbsence(abs) : nomFerie(iso) || jourEnClair(iso);
+      const hNuit = l.length ? nuit(p.id, iso) : 0,
+        loge = l.some(x => x.deplacement);
+      const titreCase = l.length ? l.map(x => `${x.debut}–${x.fin} · ${libelleChantier(chantiers.find(c => c.id === x.chantier))}${nuitLigne(x) > 0 ? ` · 🌙 ${fmtH(nuitLigne(x))} de nuit` : ""}${x.deplacement ? " · 🛏 en déplacement" : ""}${x.valide ? "" : " (à valider)"}`).join("\n") : abs ? libelleAbsence(abs) : nomFerie(iso) || jourEnClair(iso);
       const estSal = p._t !== "I",
         note = estSal ? noteDe(p.id, iso) : "";
       const coulCh = ch && ch.couleur ? ch.couleur : null;
@@ -4750,7 +4907,15 @@ function OngletGrille({
           padding: "0 4px",
           whiteSpace: "nowrap"
         }
-      }, "🌙 ", fmtH(hNuit), " nuit"))), !mois && !l.length && e !== "futur" && /*#__PURE__*/React.createElement("button", {
+      }, "🌙 ", fmtH(hNuit), " nuit"), loge && /*#__PURE__*/React.createElement("span", {
+        style: {
+          background: C.bleu,
+          color: "#fff",
+          fontWeight: 800,
+          padding: "0 4px",
+          whiteSpace: "nowrap"
+        }
+      }, "🛏 Déplacement"))), !mois && !l.length && iso <= auj && /*#__PURE__*/React.createElement("button", {
         onClick: ev => {
           ev.stopPropagation();
           ouvrirEdition(p.id, iso, ev.currentTarget.closest("td"));
@@ -4851,7 +5016,17 @@ function OngletGrille({
           lineHeight: 1,
           pointerEvents: "none"
         }
-      }, "🌙"), l.length > 0 && l.every(x => x.valide) && !mois && /*#__PURE__*/React.createElement("span", {
+      }, "🌙"), mois && loge && /*#__PURE__*/React.createElement("span", {
+        title: "En déplacement (logé)",
+        style: {
+          position: "absolute",
+          bottom: 0,
+          left: 1,
+          fontSize: 9,
+          lineHeight: 1,
+          pointerEvents: "none"
+        }
+      }, "🛏"), l.length > 0 && l.every(x => x.valide) && !mois && /*#__PURE__*/React.createElement("span", {
         style: {
           position: "absolute",
           bottom: 2,
@@ -5071,7 +5246,7 @@ function OngletGrille({
       color: "#fff",
       padding: "0 4px"
     }
-  }, "🌙"), " heures de nuit (entre 20 h et 6 h)")), msg && /*#__PURE__*/React.createElement("div", {
+  }, "🌙"), " heures de nuit (entre 20 h et 6 h)"), /*#__PURE__*/React.createElement("span", null, "🛏 en déplacement (logé)")), msg && /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 10,
       padding: "9px 12px",
@@ -5084,48 +5259,26 @@ function OngletGrille({
     const pers = personnes.find(p => p.id === noteEd.pid) || salDe(noteEd.pid) || {
       nom: noteEd.pid
     };
-    return /*#__PURE__*/React.createElement("div", {
-      role: "dialog",
-      "aria-label": "Note pour la paie",
-      style: {
-        position: "fixed",
-        zIndex: 51,
-        width: 316,
-        background: C.papier,
-        border: `1.5px solid ${C.encre}`,
-        boxShadow: "0 8px 28px rgba(0,0,0,.22)",
-        padding: 14,
-        ...noteEd.pos
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "flex-start",
-        gap: 8,
-        marginBottom: 8
-      }
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontFamily: FT,
-        fontWeight: 800,
-        fontSize: 14
-      }
-    }, "📝 ", pers.nom), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 12,
-        color: C.gris
-      }
-    }, jourEnClair(noteEd.iso))), /*#__PURE__*/React.createElement("button", {
-      onClick: () => setNoteEd(null),
-      title: "Fermer (Échap)",
-      style: {
-        border: "none",
-        background: "transparent",
-        cursor: "pointer",
-        fontSize: 16
-      }
-    }, "✕")), /*#__PURE__*/React.createElement("textarea", {
+    return /*#__PURE__*/React.createElement(FenetreGrille, {
+      ancre: noteEd.pos,
+      largeur: 316,
+      etiquette: "Note pour la paie",
+      titre: `📝 ${pers.nom}`,
+      sousTitre: jourEnClair(noteEd.iso),
+      onFermer: () => setNoteEd(null),
+      pied: /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          gap: 8,
+          justifyContent: "flex-end"
+        }
+      }, noteDe(noteEd.pid, noteEd.iso) && /*#__PURE__*/React.createElement(Btn, {
+        variant: "ghost",
+        onClick: () => enregistrerNote(noteEd.pid, noteEd.iso, "")
+      }, "SUPPRIMER"), /*#__PURE__*/React.createElement(Btn, {
+        onClick: () => enregistrerNote(noteEd.pid, noteEd.iso, noteEd.texte)
+      }, "✓ ENREGISTRER"))
+    }, /*#__PURE__*/React.createElement("textarea", {
       value: noteEd.texte,
       autoFocus: true,
       rows: 4,
@@ -5153,20 +5306,9 @@ function OngletGrille({
       style: {
         fontSize: 11,
         color: C.gris,
-        margin: "4px 0 10px"
+        margin: "4px 0 0"
       }
-    }, "Visible par la direction seulement. Reprise dans l'", /*#__PURE__*/React.createElement("b", null, "État de paie"), " du mois."), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        gap: 8,
-        justifyContent: "flex-end"
-      }
-    }, noteDe(noteEd.pid, noteEd.iso) && /*#__PURE__*/React.createElement(Btn, {
-      variant: "ghost",
-      onClick: () => enregistrerNote(noteEd.pid, noteEd.iso, "")
-    }, "SUPPRIMER"), /*#__PURE__*/React.createElement(Btn, {
-      onClick: () => enregistrerNote(noteEd.pid, noteEd.iso, noteEd.texte)
-    }, "✓ ENREGISTRER")));
+    }, "Visible par la direction seulement. Reprise dans l'", /*#__PURE__*/React.createElement("b", null, "État de paie"), " du mois."));
   })(), edit && (() => {
     const ls = lignes(edit.pid, edit.iso);
     const pers = personnes.find(p => p.id === edit.pid) || {
@@ -5190,51 +5332,31 @@ function OngletGrille({
       padding: "6px 8px",
       fontSize: 13
     };
-    return /*#__PURE__*/React.createElement("div", {
-      ref: refEdit,
-      role: "dialog",
-      "aria-label": "Modifier la case",
-      style: {
-        position: "fixed",
-        zIndex: 50,
-        width: 356,
-        maxHeight: "70vh",
-        overflowY: "auto",
-        background: C.papier,
-        border: `1.5px solid ${C.encre}`,
-        boxShadow: "0 8px 28px rgba(0,0,0,.22)",
-        padding: 14,
-        ...edit.pos
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "flex-start",
-        gap: 8,
-        marginBottom: 10
-      }
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontFamily: FT,
-        fontWeight: 800,
-        fontSize: 14
-      }
-    }, pers.nom), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 12,
-        color: C.gris
-      }
-    }, jourEnClair(edit.iso))), /*#__PURE__*/React.createElement("button", {
-      onClick: () => setEdit(null),
-      title: "Fermer (Échap)",
-      style: {
-        border: "none",
-        background: "transparent",
-        cursor: "pointer",
-        fontSize: 16
-      }
-    }, "✕")), edit.vue === "case" && (() => {
+    return /*#__PURE__*/React.createElement(FenetreGrille, {
+      ancre: edit.pos,
+      largeur: 372,
+      etiquette: "Modifier la case",
+      titre: pers.nom,
+      sousTitre: jourEnClair(edit.iso),
+      onFermer: () => setEdit(null),
+      pied: edit.vue === "case" && edit.iso <= auj && /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap"
+        }
+      }, /*#__PURE__*/React.createElement(Btn, {
+        onClick: enregistrerEdition
+      }, "✓ ENREGISTRER"), /*#__PURE__*/React.createElement(Btn, {
+        variant: "ghost",
+        onClick: () => setEdit(null)
+      }, "ANNULER"), ls.length > 0 && /*#__PURE__*/React.createElement(Btn, {
+        variant: "ghost",
+        onClick: () => {
+          if (copierCase(edit.pid, edit.iso)) setEdit(null);
+        }
+      }, "📋 COPIER"))
+    }, edit.vue === "case" && (() => {
       const absCase = absenceLe(absences, edit.pid, edit.iso),
         aVenir = edit.iso > auj;
       return /*#__PURE__*/React.createElement(React.Fragment, null, absCase && /*#__PURE__*/React.createElement("div", {
@@ -5398,7 +5520,26 @@ function OngletGrille({
             ...inp,
             width: 80
           }
-        }))), f.debut && f.fin && /*#__PURE__*/React.createElement("div", {
+        }))), /*#__PURE__*/React.createElement("label", {
+          style: {
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            marginTop: 8,
+            padding: "7px 9px",
+            cursor: "pointer",
+            fontSize: 13,
+            fontWeight: 700,
+            background: f.deplacement ? "#E8F0FE" : C.fond,
+            border: `1.5px solid ${f.deplacement ? C.bleu : C.ligne}`
+          }
+        }, /*#__PURE__*/React.createElement("input", {
+          type: "checkbox",
+          checked: !!f.deplacement,
+          onChange: e => majF(x.id, {
+            deplacement: e.target.checked
+          })
+        }), " 🛏 En déplacement (logé)"), f.debut && f.fin && /*#__PURE__*/React.createElement("div", {
           style: {
             fontSize: 12,
             color: C.gris,
@@ -5430,23 +5571,7 @@ function OngletGrille({
           padding: "8px 0 0",
           textDecoration: "underline"
         }
-      }, "+ Ajouter une ligne (autre chantier le même jour)"), /*#__PURE__*/React.createElement("div", {
-        style: {
-          display: "flex",
-          gap: 8,
-          marginTop: 12
-        }
-      }, /*#__PURE__*/React.createElement(Btn, {
-        onClick: enregistrerEdition
-      }, "✓ ENREGISTRER"), /*#__PURE__*/React.createElement(Btn, {
-        variant: "ghost",
-        onClick: () => setEdit(null)
-      }, "ANNULER"), ls.length > 0 && /*#__PURE__*/React.createElement(Btn, {
-        variant: "ghost",
-        onClick: () => {
-          if (copierCase(edit.pid, edit.iso)) setEdit(null);
-        }
-      }, "📋 COPIER")), ls.length > 0 && /*#__PURE__*/React.createElement("div", {
+      }, "+ Ajouter une ligne (autre chantier le même jour)"), ls.length > 0 && /*#__PURE__*/React.createElement("div", {
         style: {
           marginTop: 10,
           paddingTop: 10,
@@ -6283,7 +6408,7 @@ function OngletPointages({
   // Le chantier est corrigé UNE fois, et toutes ses lignes suivent : son
   // identifiant ne change pas.
   const [chEdit, setChEdit] = useState(null);
-  const clientsExistants = [...new Set(chantiers.map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const clientsExistants = [...new Set(chantiers.filter(c => c.actif !== false).map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   // Le formulaire s'ouvre SOUS la ligne cliquée (ligneId) : ouvert en haut
   // de la liste, il restait hors de l'écran et le clic semblait sans effet.
   const ouvrirChantier = (ch, ligneId) => {
@@ -6613,7 +6738,7 @@ function OngletPointages({
     style: selectStyle
   }, /*#__PURE__*/React.createElement("option", {
     value: ""
-  }, "— Choisir —"), chantiers.map(c => /*#__PURE__*/React.createElement("option", {
+  }, "— Choisir —"), chantiers.filter(c => c.actif !== false || c.id === ajout.chantier).map(c => /*#__PURE__*/React.createElement("option", {
     key: c.id,
     value: c.id
   }, libelleChantier(c), c.actif === false ? " (fermé)" : "")))), /*#__PURE__*/React.createElement(Champ, {
@@ -6997,7 +7122,7 @@ function OngletPointages({
         ...iStyle,
         minWidth: 150
       }
-    }, chantiers.map(c => /*#__PURE__*/React.createElement("option", {
+    }, chantiers.filter(c => c.actif !== false || c.id === editData.chantier).map(c => /*#__PURE__*/React.createElement("option", {
       key: c.id,
       value: c.id
     }, libelleChantier(c)))) : ch ? /*#__PURE__*/React.createElement("div", {
@@ -9209,7 +9334,37 @@ function OngletChantiers({
   // ---- CLIENTS : renommer, ou fusionner deux orthographes ----
   // « Spielberg Batignolles » renommé « Spie Batignolles » : tous ses
   // chantiers passent d'un coup chez le bon client.
-  const listeClients = [...new Set(chantiers.map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const ouverts = chantiers.filter(c => c.actif !== false);
+  const [voirFermes, setVoirFermes] = useState(false),
+    [vidage, setVidage] = useState("");
+  // REPARTIR D'UNE LISTE VIDE (28/12/2026) : tous les chantiers sont FERMÉS, aucun n'est
+  // supprimé. Ils ne sont plus proposés à personne, et les heures gardent leur lieu.
+  const viderListes = async () => {
+    const n = ouverts.length;
+    if (!n) return;
+    if (!window.confirm(`Vider les listes de clients et de chantiers ?\n\n• ${n} chantier(s) ne seront plus proposés à personne : salariés, chefs d'équipe et direction.\n• Les heures déjà saisies gardent leur client et leur lieu.\n• Une sauvegarde complète est faite avant.\n\nChacun repart d'une liste vide et y ajoute ses propres clients.`)) return;
+    try {
+      if (MODE() === "serveur") {
+        setVidage("Sauvegarde complète en cours…");
+        await api("sauvegarder", {
+          jeton: getJeton(),
+          motif: "avant remise à zéro"
+        }, {
+          delai: 60000,
+          tentatives: 1
+        });
+      }
+    } catch (e) {
+      setVidage("Rien n'a été changé : la sauvegarde n'a pas pu être faite (" + e.message + ").");
+      return;
+    }
+    setChantiers(prev => prev.map(c => c.actif === false ? c : {
+      ...c,
+      actif: false
+    }));
+    setVidage(`✓ ${n} chantier(s) retirés des listes. Les heures déjà saisies gardent leur lieu.`);
+  };
+  const listeClients = [...new Set(ouverts.map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const [clientEdit, setClientEdit] = useState(null); // {ancien, nouveau}
   const renommerClient = () => {
     const nv = (clientEdit.nouveau || "").trim();
@@ -9218,10 +9373,10 @@ function OngletChantiers({
       return;
     }
     const existant = listeClients.find(c => cleClient(c) === cleClient(nv) && c !== clientEdit.ancien);
-    const n = chantiers.filter(c => clientDe(c) === clientEdit.ancien).length;
+    const n = ouverts.filter(c => clientDe(c) === clientEdit.ancien).length;
     if (!window.confirm(existant ? `« ${clientEdit.ancien} » sera FUSIONNÉ avec « ${existant} ».\n\n${n} chantier(s) passeront chez « ${existant} ».` : `« ${clientEdit.ancien} » devient « ${nv} » sur ${n} chantier(s).`)) return;
     const cible = existant || nv;
-    setChantiers(chantiers.map(c => clientDe(c) === clientEdit.ancien ? {
+    setChantiers(chantiers.map(c => c.actif !== false && clientDe(c) === clientEdit.ancien ? {
       ...c,
       client: cible
     } : c));
@@ -9253,7 +9408,7 @@ function OngletChantiers({
       setEErr("Le client est obligatoire.");
       return;
     }
-    if (chantiers.some(c => c.id !== editId && (c.nom || "").trim().toLowerCase() === n.toLowerCase() && (c.ville || "").trim().toLowerCase() === (eVille.trim() || "—").toLowerCase())) {
+    if (ouverts.some(c => c.id !== editId && (c.nom || "").trim().toLowerCase() === n.toLowerCase() && (c.ville || "").trim().toLowerCase() === (eVille.trim() || "—").toLowerCase())) {
       setEErr("Un autre chantier porte déjà ce nom dans cette ville.");
       return;
     }
@@ -9266,11 +9421,41 @@ function OngletChantiers({
     setEditId(null);
   };
   return /*#__PURE__*/React.createElement(Section, {
-    titre: `Chantiers — ${chantiers.length}`,
-    actions: /*#__PURE__*/React.createElement(Btn, {
+    titre: `Chantiers — ${ouverts.length}`,
+    actions: /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: 8,
+        flexWrap: "wrap"
+      }
+    }, ouverts.length > 0 && /*#__PURE__*/React.createElement(Btn, {
+      variant: "danger",
+      onClick: viderListes
+    }, "VIDER LES LISTES"), /*#__PURE__*/React.createElement(Btn, {
       onClick: () => setOpen(!open)
-    }, open ? "✕ Annuler" : "+ NOUVEAU CHANTIER")
-  }, open && /*#__PURE__*/React.createElement(FormInline, null, /*#__PURE__*/React.createElement("div", {
+    }, open ? "✕ Annuler" : "+ NOUVEAU CHANTIER"))
+  }, vidage && /*#__PURE__*/React.createElement("div", {
+    role: "status",
+    style: {
+      marginBottom: 14,
+      padding: "10px 14px",
+      background: C.papier,
+      border: `1.5px solid ${C.encre}`,
+      fontSize: 13
+    }
+  }, vidage), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: C.gris,
+      marginBottom: 14
+    }
+  }, "Chaque salarié ne voit que les clients et les villes qu'il a saisis lui-même. Un chantier créé ici sert à la direction (grille, pointages).", chantiers.length > ouverts.length && /*#__PURE__*/React.createElement(React.Fragment, null, " ", /*#__PURE__*/React.createElement("a", {
+    href: "#",
+    onClick: e => {
+      e.preventDefault();
+      setVoirFermes(!voirFermes);
+    }
+  }, voirFermes ? "Masquer" : "Voir", " les ", chantiers.length - ouverts.length, " chantier(s) fermés"))), open && /*#__PURE__*/React.createElement(FormInline, null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 12,
@@ -9329,7 +9514,7 @@ function OngletChantiers({
       gap: 6
     }
   }, listeClients.map(cl => {
-    const n = chantiers.filter(c => clientDe(c) === cl).length;
+    const n = ouverts.filter(c => clientDe(c) === cl).length;
     const proches = clientsProches(cl, listeClients.filter(x => x !== cl));
     return /*#__PURE__*/React.createElement("div", {
       key: cl,
@@ -9395,13 +9580,13 @@ function OngletChantiers({
   }, listeClients.map(c => /*#__PURE__*/React.createElement("option", {
     key: c,
     value: c
-  })))), chantiers.length === 0 ? /*#__PURE__*/React.createElement(EmptyState, null, "Aucun chantier. Créez-en un ci-dessus ou depuis l'app chef d'équipe.") : /*#__PURE__*/React.createElement("div", {
+  })))), (voirFermes ? chantiers : ouverts).length === 0 ? /*#__PURE__*/React.createElement(EmptyState, null, "Aucun chantier. Créez-en un ci-dessus ou depuis l'app chef d'équipe.") : /*#__PURE__*/React.createElement("div", {
     style: {
       display: "grid",
       gridTemplateColumns: "repeat(auto-fill,minmax(280px,1fr))",
       gap: 16
     }
-  }, chantiers.map(c => {
+  }, (voirFermes ? chantiers : ouverts).map(c => {
     const nb = pointages.filter(p => p.chantier === c.id && p.date === auj).length;
     return /*#__PURE__*/React.createElement("div", {
       key: c.id,
@@ -13548,6 +13733,10 @@ function VueMobile({
   // Lui montrer des jours définitivement fermés lui apprendrait à ignorer
   // le bandeau — et l'oubli suivant passerait avec.
   const mesManquants = React.useMemo(() => joursSansHeures(pointages, absences, session.personneId, JOURS_SAISIE - 1, auj), [pointages, absences, session.personneId, auj]);
+  // ---- LISTES PERSONNELLES (28/12/2026) ----
+  // Seulement les chantiers que CETTE personne a saisis elle-même. Ceux de la
+  // direction ou d'un collègue servent à relire des heures, jamais à en proposer.
+  const mesChantiers = chantiers.filter(c => c.actif !== false && (c.chef || "") === moi.id);
   const [chantierId, setChantier] = useState(memoire.chantierId || "");
   const [debut, setDebut] = useState(memoire.debut || "08:00");
   const [fin, setFin] = useState(memoire.fin || "16:00");
@@ -13558,76 +13747,54 @@ function VueMobile({
   const [nouveauNom, setNouveauNom] = useState("");
   const [nouvelleAgence, setNouvelleAgence] = useState(AGENCES[0].id);
   const [nouveauChantier, setNouveauChantier] = useState(false);
-  const [nomChantier, setNomChantier] = useState("");
+  const [etape, setEtape] = useState(1);
   const [villeChantier, setVilleChantier] = useState("");
-  const [clientChantier, setClientChantier] = useState("");
   const [clientAutre, setClientAutre] = useState("");
   const [suggestions, setSuggestions] = useState([]);
-  const [rechercheEnCours, setRechercheEnCours] = useState(false);
 
-  // Clients déjà utilisés, pour éviter les doublons d'orthographe
-  const tousClients = [...new Set(chantiers.map(c => (c.client || "").trim()).filter(c => c && c !== "—"))].sort((a, b) => a.localeCompare(b));
+  // Clients que j'ai déjà saisis, pour éviter les doublons d'orthographe
+  const tousClients = [...new Set(mesChantiers.map(c => (c.client || "").trim()).filter(c => c && c !== "—"))].sort((a, b) => a.localeCompare(b));
 
-  // Autocomplétion d'adresse — Base Adresse Nationale (service public, gratuit)
-  // Quand l'utilisateur CHOISIT une adresse, on remplit le champ : il ne faut
-  // surtout pas relancer une recherche là-dessus, sinon la liste réapparaît.
-  const ignorerRecherche = useRef(false);
+  // Aide à la frappe de la VILLE — Base Adresse Nationale (service public, gratuit).
+  // L'Île-de-France d'abord, puis le reste de la France (déplacements).
+  // Sans réseau, la ville se tape simplement à la main.
   useEffect(() => {
-    if (ignorerRecherche.current) {
-      ignorerRecherche.current = false;
-      setSuggestions([]);
-      return;
-    }
-    const q = nomChantier.trim();
-    if (!nouveauChantier || q.length < 3) {
+    const q = villeChantier.trim();
+    if (etape !== 3 || q.length < 3) {
       setSuggestions([]);
       return;
     }
     let annule = false;
-    setRechercheEnCours(true);
     const minuteur = setTimeout(() => {
-      // CHOK'BÉTON travaille en Île-de-France : seules les adresses des 8
-      // départements franciliens sont proposées. Deux recherches en parallèle :
-      // l'une centrée sur Paris (lat/lon), l'autre visant Paris intra-muros —
-      // sans elle, une rue présente dans vingt communes de banlieue faisait
-      // passer Paris après toutes les autres. Paris d'abord, puis le reste.
-      const api = (texte, plus) => fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(texte)}${plus}`).then(r => r.ok ? r.json() : {
+      fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(q)}&type=municipality&limit=15&lat=48.8566&lon=2.3522`).then(r => r.ok ? r.json() : {
         features: []
-      }).then(d => d.features || []).catch(() => []);
-      const idf = f => /^(75|77|78|91|92|93|94|95)/.test((f.properties || {}).postcode || "");
-      Promise.all([api(q + " Paris", "&limit=5"), api(q, "&limit=20&lat=48.8566&lon=2.3522")]).then(([paris, autour]) => {
+      }).then(d => {
         if (annule) return;
+        const idf = v => /^(75|77|78|91|92|93|94|95)/.test(v.cp) ? 0 : 1;
         const vus = new Set(),
-          liste = [];
-        [...paris.filter(f => /^75/.test((f.properties || {}).postcode || "")), ...autour.filter(idf)].forEach(f => {
-          const k = (f.properties || {}).label;
-          if (!vus.has(k)) {
+          l = [];
+        (d.features || []).forEach(f => {
+          const x = f.properties || {},
+            v = {
+              ville: x.city || x.name || "",
+              cp: x.postcode || ""
+            };
+          const k = v.ville + v.cp.slice(0, 2);
+          if (v.ville && !vus.has(k)) {
             vus.add(k);
-            liste.push(f);
+            l.push(v);
           }
         });
-        setSuggestions(liste.slice(0, 6));
+        setSuggestions(l.sort((a, b) => idf(a) - idf(b)).slice(0, 5));
       }).catch(() => {
         if (!annule) setSuggestions([]);
-      }).finally(() => {
-        if (!annule) setRechercheEnCours(false);
       });
-    }, 350);
+    }, 300);
     return () => {
       annule = true;
       clearTimeout(minuteur);
-      setRechercheEnCours(false);
-      clearTimeout(minuteur);
     };
-  }, [nomChantier, nouveauChantier]);
-  const choisirAdresse = f => {
-    const p = f.properties || {};
-    ignorerRecherche.current = true; // la liste ne doit pas se rouvrir
-    setNomChantier(p.name || p.label || "");
-    setVilleChantier([p.postcode, p.city].filter(Boolean).join(" ") || "");
-    setSuggestions([]);
-    setRechercheEnCours(false);
-  };
+  }, [villeChantier, etape]);
   const [erreur, setErreur] = useState("");
   const [envoye, setEnvoye] = useState(null);
 
@@ -13694,10 +13861,8 @@ function VueMobile({
     } : x));
     setEcartOuvert(false);
   };
-  const chantiersActifs = chantiers.filter(c => c.actif !== false);
 
   // ---- ÉTAPES ----
-  const [etape, setEtape] = useState(1);
   const premierAffichage = useRef(true);
   useEffect(() => {
     if (premierAffichage.current) {
@@ -13712,23 +13877,21 @@ function VueMobile({
   }, [etape]);
   // Le client choisi à l'étape 2. Repris du dernier chantier utilisé.
   const [clientChoisi, setClientChoisi] = useState(() => {
-    const c = chantiers.find(x => x.id === memoire.chantierId);
+    const c = mesChantiers.find(x => x.id === memoire.chantierId);
     return c ? clientDe(c) : "";
   });
   const [clientAutreOuvert, setClientAutreOuvert] = useState(false);
   const [proposes, setProposes] = useState(null); // « Vouliez-vous dire… ? »
   const [rechClient, setRechClient] = useState("");
-  const [autresClients, setAutresClients] = useState(false);
   const choisirClientEtape = c => {
     setClientChoisi(c);
     // Un chantier d'un autre client ne peut pas rester choisi.
-    const ch = chantiers.find(x => x.id === chantierId);
-    if (ch && clientDe(ch) !== c) setChantier("");
+    const ch = mesChantiers.find(x => x.id === chantierId);
+    if (!ch || clientDe(ch) !== c) setChantier("");
+    setNouveauChantier(false);
+    setVilleChantier("");
+    setErrChantier("");
   };
-  const donnerClient = (id, client) => setChantiers(chantiers.map(c => c.id === id ? {
-    ...c,
-    client
-  } : c));
 
   // ---- LISTES ALLÉGÉES ----
   // Chaque chef retire de SES listes les clients et chantiers qui ne le
@@ -13752,45 +13915,11 @@ function VueMobile({
   };
   const [gererChantiers, setGererChantiers] = useState(false);
   const [gererClients, setGererClients] = useState(false);
-  const clientsVisibles = [...new Set(chantiersActifs.map(clientDe).filter(Boolean))].filter(c => !(masques.clients || []).includes(c) || c === clientChoisi).sort((a, b) => a.localeCompare(b));
+  const clientsVisibles = [...new Set(mesChantiers.map(clientDe).filter(Boolean))].filter(c => !(masques.clients || []).includes(c) || c === clientChoisi).sort((a, b) => a.localeCompare(b));
   const visibleChef = c => !(masques.chantiers || []).includes(c.id) || c.id === chantierId;
   const parAdresse = (a, b) => (a.nom || "").localeCompare(b.nom || "");
-  const chantiersDuClient = chantiersActifs.filter(c => clientDe(c) === clientChoisi && visibleChef(c)).sort(parAdresse);
-  const chantiersSansClient = chantiersActifs.filter(c => !clientDe(c) && visibleChef(c)).sort(parAdresse);
-  const chantiersAutresClients = chantiersActifs.filter(c => clientDe(c) && clientDe(c) !== clientChoisi && visibleChef(c)).sort((a, b) => libelleChantier(a).localeCompare(libelleChantier(b)));
-  const chantiersVisibles = chantiersActifs.filter(c => !(masques.chantiers || []).includes(c.id) || c.id === chantierId).sort((a, b) => libelleChantier(a).localeCompare(libelleChantier(b)));
-  const chantier = chantiers.find(c => c.id === chantierId);
-
-  // ---- CLIENT : case à part de la zone chantier ----
-  // Le client reste rangé AVEC le chantier : choisi une fois, il revient
-  // tout seul. Le chef peut le corriger, pour tout le monde sur ce chantier.
-  const clientDuChantier = chantier && chantier.client && chantier.client !== "—" ? chantier.client : "";
-  const [clientLibre, setClientLibre] = useState(false); // saisie « Autre client »
-  useEffect(() => {
-    setClientLibre(false);
-    setClientAutre("");
-  }, [chantierId]);
-  const appliquerClient = v => {
-    const nv = (v || "").trim() || "—";
-    if (!chantier || (chantier.client || "—") === nv) return;
-    setChantiers(chantiers.map(c => c.id === chantier.id ? {
-      ...c,
-      client: nv
-    } : c));
-  };
-  const choisirClient = v => {
-    if (nouveauChantier) {
-      setClientChantier(v);
-      return;
-    }
-    if (v === "__autre__") {
-      setClientLibre(true);
-      setClientAutre("");
-      return;
-    }
-    setClientLibre(false);
-    appliquerClient(v);
-  };
+  const chantiersDuClient = mesChantiers.filter(c => clientDe(c) === clientChoisi && visibleChef(c)).sort(parAdresse);
+  const chantier = mesChantiers.find(c => c.id === chantierId);
   const mesHeures = calcHeures({
     debut,
     fin,
@@ -13863,28 +13992,31 @@ function VueMobile({
     return c;
   });
   const [errChantier, setErrChantier] = useState("");
-  const creerChantier = () => {
-    if (nomChantier.trim().length < 2) return;
+  // La ville suffit : client + ville. Déjà dans ma liste ? On la reprend, sans doublon.
+  const creerChantier = choisie => {
+    const ville = String(choisie || villeChantier).replace(/\s+/g, " ").trim();
+    if (ville.length < 2) return;
     const client = clientChoisi.trim();
     if (client.length < 2) {
       setErrChantier("Choisissez d'abord le client (étape 2).");
       return;
     }
     setErrChantier("");
-    const c = {
-      id: genId("C"),
-      nom: nomChantier.trim(),
-      ville: villeChantier.trim() || "—",
-      client: client || "—",
-      couleur: COULEURS_CHANTIER[chantiers.length % COULEURS_CHANTIER.length],
-      actif: true
-    };
-    setChantiers([...chantiers, c]);
-    setChantier(c.id);
-    setNomChantier("");
+    const deja = mesChantiers.find(c => clientDe(c) === client && cleVille(c.nom) === cleVille(ville));
+    if (deja) setChantier(deja.id);else {
+      const c = {
+        id: genId("C"),
+        nom: ville,
+        ville: "—",
+        client,
+        chef: moi.id,
+        couleur: COULEURS_CHANTIER[chantiers.length % COULEURS_CHANTIER.length],
+        actif: true
+      };
+      setChantiers([...chantiers, c]);
+      setChantier(c.id);
+    }
     setVilleChantier("");
-    setClientChantier("");
-    setClientAutre("");
     setSuggestions([]);
     setNouveauChantier(false);
   };
@@ -13987,12 +14119,12 @@ function VueMobile({
       setErreur("Déjà déclaré(s) par quelqu'un d'autre ce jour-là : " + bloques.join(", ") + ". Décochez-les avant d'envoyer.");
       return;
     }
-    if (!chantierId) {
-      setErreur("Choisissez le chantier.");
+    if (!chantier) {
+      setErreur("Indiquez la ville du chantier (étape 3).");
       return;
     }
     if (!clientDe(chantier)) {
-      setErreur("Indiquez le client de ce chantier (case Client).");
+      setErreur("Indiquez le client (étape 2).");
       return;
     }
     if (!sautMesHeures && mesHeures <= 0) {
@@ -14931,7 +15063,7 @@ function VueMobile({
       ...champ,
       marginBottom: 8
     }
-  }), clientsVisibles.filter(c => !rechClient.trim() || c.toLowerCase().includes(rechClient.trim().toLowerCase())).map(c => ligneChoix(c, c, clientChoisi === c, () => choisirClientEtape(c))), clientAutreOuvert ? /*#__PURE__*/React.createElement("div", {
+  }), clientChoisi && !clientsVisibles.includes(clientChoisi) && ligneChoix("choisi", clientChoisi, true, () => {}), clientsVisibles.filter(c => !rechClient.trim() || c.toLowerCase().includes(rechClient.trim().toLowerCase())).map(c => ligneChoix(c, c, clientChoisi === c, () => choisirClientEtape(c))), clientAutreOuvert || clientsVisibles.length === 0 ? /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 6,
       padding: 10,
@@ -14943,7 +15075,7 @@ function VueMobile({
       setClientAutre(e.target.value.replace(/\n/g, " "));
       setProposes(null);
     },
-    placeholder: "Nom du nouveau client",
+    placeholder: "Nom du client",
     rows: 2,
     autoFocus: true,
     spellCheck: false,
@@ -15006,7 +15138,7 @@ function VueMobile({
       setClientAutreOuvert(false);
     },
     disabled: clientAutre.trim().length < 2
-  }, "✓ VALIDER"), /*#__PURE__*/React.createElement(MBtn, {
+  }, "✓ VALIDER"), clientsVisibles.length > 0 && /*#__PURE__*/React.createElement(MBtn, {
     variant: "ghost",
     onClick: () => {
       setClientAutreOuvert(false);
@@ -15050,200 +15182,121 @@ function VueMobile({
     })),
     retires: masques.clients || [],
     onBasculer: cle => basculerMasque("clients", cle)
-  }))), blocEtape(3, "ADRESSE DU CHANTIER", chantier ? `${chantier.nom}${chantier.ville && chantier.ville !== "—" ? ` · ${chantier.ville}` : ""}` : "", !!chantier && clientDe(chantier) === clientChoisi, () => /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: "10px 16px 16px"
-    }
-  }, !nouveauChantier ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: C.gris,
-      marginBottom: 6
-    }
-  }, "Chantiers ", /*#__PURE__*/React.createElement("b", null, clientChoisi), " :"), chantiersDuClient.length === 0 && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12,
-      color: C.gris,
-      fontStyle: "italic",
-      marginBottom: 6
-    }
-  }, "Aucun chantier enregistré pour ce client."), chantiersDuClient.map(c => ligneChoix(c.id, `${c.nom}${c.ville && c.ville !== "—" ? ` · ${c.ville}` : ""}`, chantierId === c.id, () => setChantier(c.id))), chantiersSansClient.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: C.gris,
-      margin: "10px 0 6px"
-    }
-  }, "Chantiers sans client (ils seront rangés chez ", /*#__PURE__*/React.createElement("b", null, clientChoisi), ") :"), chantiersSansClient.map(c => ligneChoix(c.id, `${c.nom}${c.ville && c.ville !== "—" ? ` · ${c.ville}` : ""}`, false, () => {
-    donnerClient(c.id, clientChoisi);
-    setChantier(c.id);
-  }))), chantier && clientDe(chantier) === clientChoisi && /*#__PURE__*/React.createElement("a", {
-    href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([chantier.nom, chantier.ville].filter(v => v && v !== "—").join(" "))}`,
-    target: "_blank",
-    rel: "noopener noreferrer",
-    style: {
-      display: "block",
-      marginTop: 6,
-      padding: "9px",
-      textAlign: "center",
-      border: `1.5px solid ${C.ligne}`,
-      fontFamily: FM,
-      fontSize: 11,
-      color: C.encre,
-      textDecoration: "none",
-      fontWeight: 700
-    }
-  }, "🗺 ITINÉRAIRE GOOGLE MAPS"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setNouveauChantier(true),
-    style: {
-      marginTop: 10,
-      width: "100%",
-      padding: "11px",
-      background: "transparent",
-      border: `1.5px dashed ${C.ligne}`,
-      fontFamily: FM,
-      fontSize: 11,
-      color: C.gris,
-      cursor: "pointer"
-    }
-  }, "+ NOUVELLE ADRESSE POUR ", clientChoisi.toUpperCase()), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setAutresClients(!autresClients),
-    style: {
-      marginTop: 6,
-      width: "100%",
-      padding: "9px",
-      background: "transparent",
-      border: "none",
-      fontFamily: FM,
-      fontSize: 11,
-      color: C.gris,
-      cursor: "pointer",
-      textDecoration: "underline"
-    }
-  }, autresClients ? "Masquer les autres clients" : "Le chantier est enregistré chez un autre client ?"), autresClients && chantiersAutresClients.map(c => ligneChoix(c.id, libelleChantier(c, true), false, () => {
-    if (!window.confirm(`Ce chantier est enregistré chez « ${clientDe(c)} ».\n\nLe passer chez « ${clientChoisi} » ? Le changement vaut pour tout le monde.`)) return;
-    donnerClient(c.id, clientChoisi);
-    setChantier(c.id);
-    setAutresClients(false);
-  })), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setGererChantiers(!gererChantiers),
-    style: {
-      marginTop: 6,
-      width: "100%",
-      padding: "9px",
-      background: "transparent",
-      border: "none",
-      fontFamily: FM,
-      fontSize: 11,
-      color: C.gris,
-      cursor: "pointer",
-      textDecoration: "underline"
-    }
-  }, gererChantiers ? "Fermer" : `Alléger ma liste de chantiers${(masques.chantiers || []).length ? ` (${masques.chantiers.length} retiré${masques.chantiers.length > 1 ? "s" : ""})` : ""}`), gererChantiers && /*#__PURE__*/React.createElement(ListeAllegee, {
-    elements: chantiersActifs.map(c => ({
-      cle: c.id,
-      libelle: libelleChantier(c, true)
-    })).sort((a, b) => a.libelle.localeCompare(b.libelle)),
-    retires: masques.chantiers || [],
-    onBasculer: cle => basculerMasque("chantiers", cle)
-  })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: C.gris,
-      marginBottom: 8
-    }
-  }, "Nouvelle adresse pour ", /*#__PURE__*/React.createElement("b", null, clientChoisi)), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 9,
-      color: C.gris,
-      fontWeight: 700,
-      marginBottom: 4
-    }
-  }, "ADRESSE DU CHANTIER"), /*#__PURE__*/React.createElement("input", {
-    value: nomChantier,
-    onChange: e => setNomChantier(e.target.value),
-    placeholder: "Tapez l'adresse…",
-    spellCheck: false,
-    autoCorrect: "off",
-    autoComplete: "off",
-    style: {
-      ...champ,
-      marginBottom: 0
-    }
-  }), rechercheEnCours && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10,
-      color: C.gris,
-      padding: "5px 2px"
-    }
-  }, "Recherche…"), suggestions.length > 0 && /*#__PURE__*/React.createElement("div", {
-    style: {
-      border: `1.5px solid ${C.encre}`,
-      borderTop: "none",
-      background: "#fff",
-      marginBottom: 8
-    }
-  }, suggestions.map((f, i) => /*#__PURE__*/React.createElement("div", {
-    key: i,
-    onClick: () => choisirAdresse(f),
-    style: {
-      padding: "10px 12px",
-      fontSize: 12,
-      cursor: "pointer",
-      borderBottom: i < suggestions.length - 1 ? `1px solid ${C.ligne}` : "none"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700
-    }
-  }, f.properties.name), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10,
-      color: C.gris
-    }
-  }, f.properties.postcode, " ", f.properties.city)))), suggestions.length === 0 && /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: 8
-    }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 9,
-      color: C.gris,
-      fontWeight: 700,
-      marginBottom: 4
-    }
-  }, "VILLE"), /*#__PURE__*/React.createElement("input", {
-    value: villeChantier,
-    onChange: e => setVilleChantier(e.target.value),
-    placeholder: "Ville",
-    spellCheck: false,
-    autoCorrect: "off",
-    autoComplete: "off",
-    style: {
-      ...champ,
-      marginBottom: 8
-    }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement(MBtn, {
-    onClick: creerChantier,
-    disabled: nomChantier.trim().length < 2
-  }, "CRÉER"), /*#__PURE__*/React.createElement(MBtn, {
-    variant: "ghost",
-    onClick: () => {
-      setNouveauChantier(false);
-      setErrChantier("");
-    }
-  }, "ANNULER")), errChantier && /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 8,
-      fontSize: 12,
-      fontWeight: 700,
-      color: C.orange
-    }
-  }, errChantier)))), blocEtape(4, maLigne ? "MA JOURNÉE" : "MES HEURES", `Mes heures : ${resumeHeures}`, sautMesHeures || mesHeures > 0, () => /*#__PURE__*/React.createElement("div", {
+  }))), blocEtape(3, "VILLE DU CHANTIER", chantier ? `${chantier.nom}${chantier.ville && chantier.ville !== "—" ? ` · ${chantier.ville}` : ""}` : "", !!chantier && clientDe(chantier) === clientChoisi, () => {
+    const saisie = nouveauChantier || chantiersDuClient.length === 0;
+    return /*#__PURE__*/React.createElement("div", {
+      style: {
+        padding: "10px 16px 16px"
+      }
+    }, !saisie ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11,
+        color: C.gris,
+        marginBottom: 6
+      }
+    }, "Mes villes pour ", /*#__PURE__*/React.createElement("b", null, clientChoisi), " :"), chantiersDuClient.map(c => ligneChoix(c.id, `${c.nom}${c.ville && c.ville !== "—" ? ` · ${c.ville}` : ""}`, chantierId === c.id, () => setChantier(c.id))), /*#__PURE__*/React.createElement("button", {
+      onClick: () => setNouveauChantier(true),
+      style: {
+        marginTop: 4,
+        width: "100%",
+        padding: "11px",
+        background: "transparent",
+        border: `1.5px dashed ${C.ligne}`,
+        fontFamily: FM,
+        fontSize: 11,
+        color: C.gris,
+        cursor: "pointer"
+      }
+    }, "+ AUTRE VILLE"), /*#__PURE__*/React.createElement("button", {
+      onClick: () => setGererChantiers(!gererChantiers),
+      style: {
+        marginTop: 6,
+        width: "100%",
+        padding: "9px",
+        background: "transparent",
+        border: "none",
+        fontFamily: FM,
+        fontSize: 11,
+        color: C.gris,
+        cursor: "pointer",
+        textDecoration: "underline"
+      }
+    }, gererChantiers ? "Fermer" : `Alléger ma liste${(masques.chantiers || []).length ? ` (${masques.chantiers.length} retiré${masques.chantiers.length > 1 ? "s" : ""})` : ""}`), gererChantiers && /*#__PURE__*/React.createElement(ListeAllegee, {
+      elements: mesChantiers.map(c => ({
+        cle: c.id,
+        libelle: libelleChantier(c, true)
+      })).sort((a, b) => a.libelle.localeCompare(b.libelle)),
+      retires: masques.chantiers || [],
+      onBasculer: cle => basculerMasque("chantiers", cle)
+    })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 12,
+        color: C.gris,
+        marginBottom: 8
+      }
+    }, "Dans quelle ville est le chantier ", /*#__PURE__*/React.createElement("b", null, clientChoisi), " ? Le nom de la ville suffit."), /*#__PURE__*/React.createElement("input", {
+      value: villeChantier,
+      onChange: e => setVilleChantier(e.target.value),
+      onKeyDown: e => {
+        if (e.key === "Enter") creerChantier();
+      },
+      "aria-label": "Ville du chantier",
+      placeholder: "Ex. Nanterre",
+      spellCheck: false,
+      autoCorrect: "off",
+      autoComplete: "off",
+      autoCapitalize: "words",
+      style: {
+        ...champ,
+        marginBottom: 0
+      }
+    }), suggestions.length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        border: `1.5px solid ${C.encre}`,
+        borderTop: "none",
+        background: "#fff"
+      }
+    }, suggestions.map((v, i) => /*#__PURE__*/React.createElement("div", {
+      key: v.ville + v.cp,
+      onClick: () => creerChantier(v.ville),
+      style: {
+        padding: "11px 12px",
+        fontSize: 13,
+        cursor: "pointer",
+        fontWeight: 700,
+        borderBottom: i < suggestions.length - 1 ? `1px solid ${C.ligne}` : "none"
+      }
+    }, v.ville, " ", /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 11,
+        color: C.gris,
+        fontWeight: 400
+      }
+    }, v.cp.slice(0, 2))))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: 8,
+        marginTop: 8
+      }
+    }, /*#__PURE__*/React.createElement(MBtn, {
+      onClick: () => creerChantier(),
+      disabled: villeChantier.trim().length < 2
+    }, "✓ VALIDER"), chantiersDuClient.length > 0 && /*#__PURE__*/React.createElement(MBtn, {
+      variant: "ghost",
+      onClick: () => {
+        setNouveauChantier(false);
+        setVilleChantier("");
+        setErrChantier("");
+      }
+    }, "ANNULER")), errChantier && /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: 8,
+        fontSize: 12,
+        fontWeight: 700,
+        color: C.orange
+      }
+    }, errChantier)));
+  }), blocEtape(4, maLigne ? "MA JOURNÉE" : "MES HEURES", `Mes heures : ${resumeHeures}`, sautMesHeures || mesHeures > 0, () => /*#__PURE__*/React.createElement("div", {
     style: {
       padding: "10px 16px 16px"
     }
