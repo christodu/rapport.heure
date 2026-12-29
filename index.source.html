@@ -436,6 +436,8 @@ function ecartLettres(a, b) {
   }
   return prec[n];
 }
+// Deux écritures d'une même ville : accents, majuscules et tirets ne comptent pas.
+const cleVille = (v) => String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const clientsProches = (nom, liste) => {
   const k = cleClient(nom); if (k.length < 2) return [];
   const mots = k.split(" ").filter(m => m.length >= 4);
@@ -673,8 +675,8 @@ function majorationsEnPlus(base, ajout){
 //  Passé ce délai, seule la direction peut saisir — en connaissance de
 //  cause, avec le chef au téléphone.
 // ============================================================
-const ETAPES = ["Date","Client","Adresse du chantier","Mes heures","Mes intérimaires","Vérifier et envoyer"];
-const ETAPES_MANQUE = ["Vous êtes noté absent ce jour-là : choisissez un autre jour, ou voyez la direction.", "Choisissez le client pour continuer.", "Choisissez l'adresse du chantier pour continuer.",
+const ETAPES = ["Date","Client","Ville du chantier","Mes heures","Mes intérimaires","Vérifier et envoyer"];
+const ETAPES_MANQUE = ["Vous êtes noté absent ce jour-là : choisissez un autre jour, ou voyez la direction.", "Choisissez le client pour continuer.", "Indiquez la ville du chantier pour continuer.",
                        "Indiquez des horaires valables pour continuer.", "", ""];
 const JOURS_SAISIE = 6;                    // aujourd'hui + 5 jours en arrière
 
@@ -2274,6 +2276,58 @@ function lireSaisieGrille(txt) {
   return null;
 }
 
+// ── FENÊTRE POSÉE SUR LA GRILLE (28/12/2026) ──
+// S'ouvre près de la case, se déplace en la tirant par son titre, et reste TOUJOURS
+// entière dans l'écran : le milieu défile, le titre et les boutons (pied) restent visibles.
+function FenetreGrille({ancre, largeur, etiquette, titre, sousTitre, onFermer, pied, children}) {
+  const boite = React.useRef(null), prise = React.useRef(null);
+  const [pos, setPos] = useState(null);
+  const borner = (g, h) => {
+    const b = boite.current, W = document.documentElement.clientWidth || window.innerWidth, H = window.innerHeight;
+    const l = b ? b.offsetWidth : largeur, t = b ? b.offsetHeight : 0;
+    return { left: Math.max(8, Math.min(g, W - l - 8)), top: Math.max(8, Math.min(h, H - t - 8)) };
+  };
+  // Nouvelle case : sous elle s'il y a la place, sinon au-dessus, sinon au mieux.
+  React.useLayoutEffect(() => {
+    const t = boite.current ? boite.current.offsetHeight : 0;
+    const dessous = ancre.bas + 4 + t <= window.innerHeight - 8;
+    setPos(borner(ancre.gauche, dessous || ancre.haut - 4 - t < 8 ? ancre.bas + 4 : ancre.haut - 4 - t));
+  }, [ancre]);
+  // Le contenu grandit (ligne ajoutée) ou l'écran rétrécit : on la ramène dans l'écran.
+  useEffect(() => {
+    const recaler = () => setPos(p => { if (!p) return p; const n = borner(p.left, p.top); return n.left === p.left && n.top === p.top ? p : n; });
+    window.addEventListener("resize", recaler);
+    const o = typeof ResizeObserver === "function" && boite.current ? new ResizeObserver(recaler) : null;
+    if (o) o.observe(boite.current);
+    return () => { window.removeEventListener("resize", recaler); if (o) o.disconnect(); };
+  }, []);
+  const tirer = {
+    onPointerDown: (e) => {
+      if (e.button || e.target.closest("button")) return;
+      const b = boite.current.getBoundingClientRect();
+      prise.current = { dx: e.clientX - b.left, dy: e.clientY - b.top };
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+    },
+    onPointerMove: (e) => { if (prise.current) setPos(borner(e.clientX - prise.current.dx, e.clientY - prise.current.dy)); },
+    onPointerUp: () => { prise.current = null; }, onPointerCancel: () => { prise.current = null; },
+  };
+  return <div ref={boite} role="dialog" aria-label={etiquette}
+    style={{position:"fixed",zIndex:51,width:largeur,maxWidth:"calc(100vw - 16px)",maxHeight:"calc(100vh - 16px)",boxSizing:"border-box",display:"flex",flexDirection:"column",
+      background:C.papier,border:`1.5px solid ${C.encre}`,boxShadow:"0 8px 28px rgba(0,0,0,.22)",left:pos?pos.left:ancre.gauche,top:pos?pos.top:8,visibility:pos?"visible":"hidden"}}>
+    <div {...tirer} title="Tirer ici pour déplacer la fenêtre" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,padding:"10px 14px",
+      background:C.fond,borderBottom:`1px solid ${C.ligne}`,cursor:"move",touchAction:"none",userSelect:"none",WebkitUserSelect:"none",flexShrink:0}}>
+      <div style={{display:"flex",gap:8,alignItems:"flex-start",minWidth:0}}>
+        <span aria-hidden="true" style={{color:C.gris,fontSize:14,lineHeight:1.2}}>⠿</span>
+        <div><div style={{fontFamily:FT,fontWeight:800,fontSize:14}}>{titre}</div><div style={{fontSize:12,color:C.gris}}>{sousTitre}</div></div>
+      </div>
+      <button onClick={onFermer} title="Fermer (Échap)" aria-label="Fermer" style={{border:"none",background:"transparent",cursor:"pointer",fontSize:16}}>✕</button>
+    </div>
+    <div style={{padding:14,overflowY:"auto",flex:"1 1 auto",minHeight:0}}>{children}</div>
+    {pied && <div style={{padding:"10px 14px",borderTop:`1px solid ${C.ligne}`,background:C.papier,flexShrink:0}}>{pied}</div>}
+  </div>;
+}
+
 function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,salaries,setSalaries,interimaires,absences,setAbsences,infoPeriode,onChargerTout}) {
   const [mode,setMode]   = usePersist("chok_grille_mode","semaine");
   const [qui,setQui]     = usePersist("chok_grille_qui","tous");
@@ -2285,7 +2339,6 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   const [edit,setEdit]       = useState(null);    // fenêtre d'édition d'une case (voir plus bas)
   const [noteEd,setNoteEd]   = useState(null);    // note libre d'une case : {pid, iso, texte, pos}
   const minuterieClic        = React.useRef(null);
-  const refEdit              = React.useRef(null);
 
   // ── Période affichée ──
   const jours = React.useMemo(() => {
@@ -2339,7 +2392,8 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   const chantierDefaut = (pid, iso) => {
     const l = (pointagesTous || []).filter(p => p.salarie === pid && p.chantier && p.date <= iso)
       .sort((a, b) => a.date < b.date ? 1 : -1);
-    return l[0] ? l[0].chantier : "";
+    // Un chantier fermé (retiré des listes) n'est jamais repris tout seul : on redemande le lieu.
+    return l[0] && chantiers.some(c => c.id === l[0].chantier && c.actif !== false) ? l[0].chantier : "";
   };
   const moisPaieDe = (iso) => iso.slice(0, 7) < auj.slice(0, 7) ? auj.slice(0, 7) : "";
   const nouvelleLigne = (pid, iso, debut, fin, pause, chantier, extra) => ({
@@ -2400,7 +2454,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   const semaineType = (p) => {
     const l = joursARemplir(p.id), ch = chantierDefaut(p.id, dernier);
     if (!l.length) { setMsg(`${p.nom} : aucun jour vide à remplir (lundi → vendredi, jusqu'à aujourd'hui).`); return; }
-    if (!ch) { setMsg(`${p.nom} n'a encore aucun chantier : saisissez d'abord une journée, le chantier sera repris.`); return; }
+    if (!ch) { setMsg(`${p.nom} n'a pas de chantier en cours : saisissez d'abord une journée, le chantier sera repris.`); return; }
     if (!window.confirm(`${p.nom} : remplir ${l.length} jour(s) vide(s) en horaires types ${GRILLE_TYPE.debut}–${GRILLE_TYPE.fin} (pause 1 h) sur ${libelleChantier(chantiers.find(c => c.id === ch))} ?\n\n${l.map(jourEnClair).join("\n")}`)) return;
     setPointages(prev => [...prev, ...l.map(iso => nouvelleLigne(p.id, iso, GRILLE_TYPE.debut, GRILLE_TYPE.fin, GRILLE_TYPE.pause, ch))]);
     setMsg(`${p.nom} : ${l.length} jour(s) remplis en horaires types.`);
@@ -2442,17 +2496,17 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   // l'adresse (vaut pour tout le chantier) ; nouveau chantier.
   // Le clic attend un instant : un double-clic reste la validation de la case.
   // Ligne à créer dans la fenêtre (oubli de pointage du chef, ou chantier en plus).
-  const ligneVierge = (pid, iso) => ({ chantier: chantierDefaut(pid, iso), debut: GRILLE_TYPE.debut, fin: GRILLE_TYPE.fin, pause: GRILLE_TYPE.pause, nouveau: true });
+  const ligneVierge = (pid, iso) => ({ chantier: chantierDefaut(pid, iso), debut: GRILLE_TYPE.debut, fin: GRILLE_TYPE.fin, pause: GRILLE_TYPE.pause, deplacement: false, nouveau: true });
   const ouvrirEdition = (pid, iso, el) => {
     const l = lignes(pid, iso);
     if (iso > auj && !l.length && !absenceLe(absences, pid, iso)) { setMsg(`${jourEnClair(iso)} n'est pas encore passé : les heures se saisissent une fois la journée faite.`); return; }
-    const r = el.getBoundingClientRect(), H = window.innerHeight, W = window.innerWidth;
-    const pos = { left: Math.max(8, Math.min(r.left, W - 372)) };
-    if (r.bottom + 420 > H && r.top > H / 2) pos.bottom = H - r.top + 4; else pos.top = r.bottom + 4;
-    setDetail(null);
-    setEdit({ pid, iso, pos, vue: "case",
-      f: l.length ? Object.fromEntries(l.map(x => [x.id, { chantier: x.chantier || "", debut: x.debut || "", fin: x.fin || "", pause: Number(x.pause) || 0 }]))
-                  : { "__n1": ligneVierge(pid, iso) },
+    // La fenêtre reste ouverte tant qu'on ne la ferme pas : une saisie commencée n'est pas perdue sans le dire.
+    if (edit && JSON.stringify(edit.f) !== edit.f0 && !window.confirm("La fenêtre ouverte contient des changements non enregistrés.\n\nLes abandonner et ouvrir cette case ?")) return;
+    const r = el.getBoundingClientRect();
+    const f = l.length ? Object.fromEntries(l.map(x => [x.id, { chantier: x.chantier || "", debut: x.debut || "", fin: x.fin || "", pause: Number(x.pause) || 0, deplacement: !!x.deplacement }]))
+                       : { "__n1": ligneVierge(pid, iso) };
+    setDetail(null); setNoteEd(null);
+    setEdit({ pid, iso, pos: { gauche: r.left, haut: r.top, bas: r.bottom }, vue: "case", f, f0: JSON.stringify(f),
       ch: null, nv: { client: "", nom: "", ville: "", pour: null }, typeAbs: "MAL" });
   };
   // ── Notes libres pour la paie (14/12/2026) ──
@@ -2463,11 +2517,10 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   const salDe = (pid) => (salaries || []).find(x => x.id === pid);
   const noteDe = (pid, iso) => { const x = salDe(pid); return x ? String(((((x.paie || {})[iso.slice(0, 7)] || {}).notes) || {})[iso] || "") : ""; };
   const ouvrirNote = (pid, iso, el) => {
-    const r = el.getBoundingClientRect(), H = window.innerHeight, W = window.innerWidth;
-    const pos = { left: Math.max(8, Math.min(r.left, W - 332)) };
-    if (r.bottom + 240 > H && r.top > H / 2) pos.bottom = H - r.top + 4; else pos.top = r.bottom + 4;
+    if (edit && JSON.stringify(edit.f) !== edit.f0 && !window.confirm("La fenêtre ouverte contient des changements non enregistrés.\n\nLes abandonner ?")) return;
+    const r = el.getBoundingClientRect();
     setEdit(null); setDetail(null);
-    setNoteEd({ pid, iso, texte: noteDe(pid, iso), pos });
+    setNoteEd({ pid, iso, texte: noteDe(pid, iso), pos: { gauche: r.left, haut: r.top, bas: r.bottom } });
   };
   const enregistrerNote = (pid, iso, texte) => {
     const x = salDe(pid); if (!x) return;
@@ -2500,12 +2553,9 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
   };
   useEffect(() => {
     if (!edit) return;
-    const dehors = (e) => { if (refEdit.current && !refEdit.current.contains(e.target)) setEdit(null); };
     const touche = (e) => { if (e.key === "Escape") setEdit(null); };
-    const defile = (e) => { if (!refEdit.current || !refEdit.current.contains(e.target)) setEdit(null); };
-    document.addEventListener("mousedown", dehors); document.addEventListener("keydown", touche);
-    window.addEventListener("scroll", defile, true);
-    return () => { document.removeEventListener("mousedown", dehors); document.removeEventListener("keydown", touche); window.removeEventListener("scroll", defile, true); };
+    document.addEventListener("keydown", touche);
+    return () => document.removeEventListener("keydown", touche);
   }, [!!edit]);
   const majEdit = (champs) => setEdit(e => e && ({...e, ...champs}));
   // ── COPIER / COLLER UNE CASE (25/11/2026) ──
@@ -2559,10 +2609,10 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
       if (h <= 0) { window.alert(`${f.debut} → ${f.fin} avec ${Number(f.pause) || 0} min de pause : il ne reste aucune heure travaillée.`); return; }
       if (h > 10 && !window.confirm(`${fmtH(h)} pour ${nom} le ${jourEnClair(edit.iso)} : plus que le maximum légal de 10 h. Enregistrer quand même ?`)) return;
       if (!x) { ajouts.push(nouvelleLigne(edit.pid, edit.iso, f.debut, f.fin, Math.max(0, Number(f.pause) || 0), f.chantier,
-                  { commentaire: ls.length ? "Ajout direction (grille)" : "Oubli de pointage — ajouté par la direction (grille)" }));
+                  { deplacement: !!f.deplacement, commentaire: ls.length ? "Ajout direction (grille)" : "Oubli de pointage — ajouté par la direction (grille)" }));
                 continue; }
-      if (f.chantier !== x.chantier || f.debut !== x.debut || f.fin !== x.fin || (Number(f.pause) || 0) !== (Number(x.pause) || 0))
-        maj[x.id] = { chantier: f.chantier, debut: f.debut, fin: f.fin, pause: Math.max(0, Number(f.pause) || 0) };
+      if (f.chantier !== x.chantier || f.debut !== x.debut || f.fin !== x.fin || (Number(f.pause) || 0) !== (Number(x.pause) || 0) || !!f.deplacement !== !!x.deplacement)
+        maj[x.id] = { chantier: f.chantier, debut: f.debut, fin: f.fin, pause: Math.max(0, Number(f.pause) || 0), deplacement: !!f.deplacement };
     }
     if (Object.keys(maj).length || ajouts.length) {
       setPointages(prev => [...prev.map(p => maj[p.id] ? {...p, ...maj[p.id], modifiePar: "RH", modifieLe: new Date().toISOString()} : p), ...ajouts]);
@@ -2638,7 +2688,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
     setMsg(`${nom}, ${jourEnClair(iso)} : absence retirée.`);
     return true;
   };
-  const clientsConnus = [...new Set(chantiers.map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const clientsConnus = [...new Set(chantiers.filter(c=>c.actif!==false).map(clientDe).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const ouvrirCorrection = (chId, ligne) => {
     const c = chantiers.find(x => x.id === chId); if (!c) return;
     majEdit({ vue: "nom", ch: { id: c.id, ligne, client: clientDe(c), nom: c.nom || "", ville: c.ville === "—" ? "" : (c.ville || "") } });
@@ -2721,7 +2771,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
         Seules les heures depuis le {new Date(infoPeriode.depuis+"T12:00:00").toLocaleDateString("fr-FR")} sont chargées : cette période peut être incomplète.{" "}
         {onChargerTout && <a href="#" onClick={e=>{e.preventDefault();onChargerTout();}}>Charger tout l'historique</a>}</div>}
       <div style={{fontSize:12,color:C.gris,marginBottom:10,lineHeight:1.6}}>
-        Case sans heures (oubli du chef) : <b>+ AJOUTER</b> pour choisir le chantier et les horaires, ou tapez directement dans la case : <b>7</b> ou <b>7h30</b> (heures travaillées, début 08:00 et pause 1 h ajoutée) ou <b>8:00-16:00</b>. Vider une case (ou <b>🗑 Supprimer cette journée</b> dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case : <b>📚 Journée de formation</b> (journée de travail avec 1 panier) ou <b>journée d'absence</b> (maladie, congé…).
+        Case sans heures (oubli du chef) : <b>+ AJOUTER</b> pour choisir le chantier et les horaires, ou tapez directement dans la case : <b>7</b> ou <b>7h30</b> (heures travaillées, début 08:00 et pause 1 h ajoutée) ou <b>8:00-16:00</b>. Vider une case (ou <b>🗑 Supprimer cette journée</b> dans sa fenêtre) supprime ses heures. Dans la fenêtre d'une case (elle se déplace en la tirant par son titre) : 🛏 <b>En déplacement</b>, <b>📚 Journée de formation</b> (journée de travail avec 1 panier) ou <b>journée d'absence</b> (maladie, congé…).
         <b>Cliquez sur le client / l'adresse</b> d'une case pour changer le chantier, les horaires, ou corriger le nom du client ou de l'adresse ; <b>⋯</b> ouvre le détail complet (logement, lignes). <b>📋</b> copie une journée, <b>COLLER</b> la recopie dans une autre case (ou Ctrl+C / Ctrl+V dans la case). <b>Double-cliquez sur une case pour la valider</b> (elle passe au vert ; double-cliquez à nouveau pour annuler).
         Le bouton <b>✓</b> d'une ligne valide toute sa semaine. <b>📝</b> (en bas de chaque case d'un salarié) ajoute une <b>note libre pour la paie</b> (ex. « Pas de panier »), reprise dans l'État de paie. Toute saisie faite ici est enregistrée <b>validée</b>, au nom de la direction.
       </div>
@@ -2756,8 +2806,8 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                 const ch = l[0] ? chantiers.find(c => c.id === l[0].chantier) : null;
                 const val = saisies[cle] != null ? saisies[cle] : (l.length ? _fmtCase(heures(p.id, iso)) : "");
                 const ouvert = detail && detail.pid === p.id && detail.iso === iso;
-                const hNuit = l.length ? nuit(p.id, iso) : 0;
-                const titreCase = l.length ? l.map(x => `${x.debut}–${x.fin} · ${libelleChantier(chantiers.find(c => c.id === x.chantier))}${nuitLigne(x) > 0 ? ` · 🌙 ${fmtH(nuitLigne(x))} de nuit` : ""}${x.valide?"":" (à valider)"}`).join("\n")
+                const hNuit = l.length ? nuit(p.id, iso) : 0, loge = l.some(x => x.deplacement);
+                const titreCase = l.length ? l.map(x => `${x.debut}–${x.fin} · ${libelleChantier(chantiers.find(c => c.id === x.chantier))}${nuitLigne(x) > 0 ? ` · 🌙 ${fmtH(nuitLigne(x))} de nuit` : ""}${x.deplacement ? " · 🛏 en déplacement" : ""}${x.valide?"":" (à valider)"}`).join("\n")
                   : abs ? libelleAbsence(abs) : (nomFerie(iso) || jourEnClair(iso));
                 const estSal = p._t !== "I", note = estSal ? noteDe(p.id, iso) : "";
                 const coulCh = ch && ch.couleur ? ch.couleur : null;
@@ -2775,9 +2825,10 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                       <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"2px 5px",marginTop:2,fontFamily:FM,fontSize:10,fontWeight:600,color:"#5A5548"}}>
                         <span>{l.map(x => `${x.debut}–${x.fin}`).join(" · ")}</span>
                         {hNuit > 0 && <span style={{background:"#3D2A6E",color:"#fff",fontWeight:800,padding:"0 4px",whiteSpace:"nowrap"}}>🌙 {fmtH(hNuit)} nuit</span>}
+                        {loge && <span style={{background:C.bleu,color:"#fff",fontWeight:800,padding:"0 4px",whiteSpace:"nowrap"}}>🛏 Déplacement</span>}
                       </div>
                     </div>}
-                    {!mois && !l.length && e !== "futur" && <button onClick={ev => { ev.stopPropagation(); ouvrirEdition(p.id, iso, ev.currentTarget.closest("td")); }}
+                    {!mois && !l.length && iso <= auj && <button onClick={ev => { ev.stopPropagation(); ouvrirEdition(p.id, iso, ev.currentTarget.closest("td")); }}
                       title="Ajouter des heures (oubli de pointage) : chantier et horaires"
                       style={{display:"block",margin:"4px 16px 0 6px",border:`1px dashed ${e==="manquant"?"#E55934":C.gris}`,background:"rgba(255,255,255,.6)",color:e==="manquant"?"#B03A1E":C.gris,fontFamily:FM,fontSize:10,fontWeight:700,letterSpacing:"0.04em",padding:"3px 6px",cursor:"pointer"}}>+ AJOUTER</button>}
                     <input value={val} aria-label={`${p.nom} ${jourEnClair(iso)}`} inputMode="decimal" readOnly={e==="futur"} title={e==="futur"?"Jour à venir":undefined}
@@ -2793,6 +2844,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
                     {!mois && <button onClick={()=>setDetail(ouvert?null:{pid:p.id,iso})} title="Détail : chantier, horaires, pause, logement"
                       style={{position:"absolute",top:1,right:1,border:"none",background:"transparent",cursor:"pointer",fontSize:12,color:C.gris,padding:"0 3px",lineHeight:1}}>⋯</button>}
                     {mois && hNuit > 0 && <span title={`${fmtH(hNuit)} de nuit`} style={{position:"absolute",top:0,left:1,fontSize:9,lineHeight:1,pointerEvents:"none"}}>🌙</span>}
+                    {mois && loge && <span title="En déplacement (logé)" style={{position:"absolute",bottom:0,left:1,fontSize:9,lineHeight:1,pointerEvents:"none"}}>🛏</span>}
                     {l.length>0 && l.every(x=>x.valide) && !mois && <span style={{position:"absolute",bottom:2,right:4,fontSize:12,color:C.vert,fontWeight:800,pointerEvents:"none"}}>✓</span>}
                     {mois && note && <span onClick={ev=>{ev.stopPropagation();ouvrirNote(p.id,iso,ev.currentTarget.closest("td"));}} title={`📝 ${note}`} style={{position:"absolute",top:0,right:1,fontSize:9,lineHeight:1,cursor:"pointer"}}>📝</span>}
                     {!mois && (l.length>0 || (pressePapier && e !== "futur")) && <div style={{display:"flex",gap:4,alignItems:"center",height:16,padding:"0 40px 2px 3px"}}>
@@ -2835,28 +2887,24 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
           <span key={k} style={{display:"inline-flex",alignItems:"center",gap:5}}><i style={{width:12,height:12,display:"inline-block",background:COUL[k],border:k==="manquant"?"1.5px solid #E55934":`1px solid ${C.ligne}`}}/>{l}</span>)}
         {!mois && <span>Au-delà de 35 h dans la semaine : heures sup. en orange.</span>}
         <span><b style={{background:"#3D2A6E",color:"#fff",padding:"0 4px"}}>🌙</b> heures de nuit (entre 20 h et 6 h)</span>
+        <span>🛏 en déplacement (logé)</span>
       </div>
       {msg && <div style={{marginTop:10,padding:"9px 12px",background:C.papier,border:`1px solid ${C.ligne}`,fontSize:13}} role="status">{msg}</div>}
     </Section>
 
     {noteEd && (() => {
       const pers = personnes.find(p => p.id === noteEd.pid) || salDe(noteEd.pid) || {nom: noteEd.pid};
-      return <div role="dialog" aria-label="Note pour la paie"
-        style={{position:"fixed",zIndex:51,width:316,background:C.papier,border:`1.5px solid ${C.encre}`,boxShadow:"0 8px 28px rgba(0,0,0,.22)",padding:14,...noteEd.pos}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,marginBottom:8}}>
-          <div><div style={{fontFamily:FT,fontWeight:800,fontSize:14}}>📝 {pers.nom}</div><div style={{fontSize:12,color:C.gris}}>{jourEnClair(noteEd.iso)}</div></div>
-          <button onClick={()=>setNoteEd(null)} title="Fermer (Échap)" style={{border:"none",background:"transparent",cursor:"pointer",fontSize:16}}>✕</button>
-        </div>
+      return <FenetreGrille ancre={noteEd.pos} largeur={316} etiquette="Note pour la paie" titre={`📝 ${pers.nom}`} sousTitre={jourEnClair(noteEd.iso)} onFermer={()=>setNoteEd(null)}
+        pied={<div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+          {noteDe(noteEd.pid,noteEd.iso) && <Btn variant="ghost" onClick={()=>enregistrerNote(noteEd.pid,noteEd.iso,"")}>SUPPRIMER</Btn>}
+          <Btn onClick={()=>enregistrerNote(noteEd.pid,noteEd.iso,noteEd.texte)}>✓ ENREGISTRER</Btn>
+        </div>}>
         <textarea value={noteEd.texte} autoFocus rows={4} maxLength={500} placeholder="Note libre pour la paie, ex. : Pas de panier"
           onChange={e=>{const v=e.target.value; setNoteEd(n=>n&&{...n,texte:v});}}
           onKeyDown={e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)) enregistrerNote(noteEd.pid,noteEd.iso,noteEd.texte); }}
           style={{...inputStyle,width:"100%",boxSizing:"border-box",fontSize:13,resize:"vertical",fontFamily:"inherit"}}/>
-        <div style={{fontSize:11,color:C.gris,margin:"4px 0 10px"}}>Visible par la direction seulement. Reprise dans l'<b>État de paie</b> du mois.</div>
-        <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
-          {noteDe(noteEd.pid,noteEd.iso) && <Btn variant="ghost" onClick={()=>enregistrerNote(noteEd.pid,noteEd.iso,"")}>SUPPRIMER</Btn>}
-          <Btn onClick={()=>enregistrerNote(noteEd.pid,noteEd.iso,noteEd.texte)}>✓ ENREGISTRER</Btn>
-        </div>
-      </div>;
+        <div style={{fontSize:11,color:C.gris,margin:"4px 0 0"}}>Visible par la direction seulement. Reprise dans l'<b>État de paie</b> du mois.</div>
+      </FenetreGrille>;
     })()}
 
     {edit && (() => {
@@ -2866,12 +2914,12 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
       chantiersTries.forEach(c => { const k = clientDe(c) || "Sans client"; (parClient[k] = parClient[k] || []).push(c); });
       const lab = {fontSize:10,letterSpacing:"0.08em",color:C.gris,fontWeight:700,display:"block",marginBottom:3};
       const inp = {...inputStyle,padding:"6px 8px",fontSize:13};
-      return <div ref={refEdit} role="dialog" aria-label="Modifier la case"
-        style={{position:"fixed",zIndex:50,width:356,maxHeight:"70vh",overflowY:"auto",background:C.papier,border:`1.5px solid ${C.encre}`,boxShadow:"0 8px 28px rgba(0,0,0,.22)",padding:14,...edit.pos}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,marginBottom:10}}>
-          <div><div style={{fontFamily:FT,fontWeight:800,fontSize:14}}>{pers.nom}</div><div style={{fontSize:12,color:C.gris}}>{jourEnClair(edit.iso)}</div></div>
-          <button onClick={()=>setEdit(null)} title="Fermer (Échap)" style={{border:"none",background:"transparent",cursor:"pointer",fontSize:16}}>✕</button>
-        </div>
+      return <FenetreGrille ancre={edit.pos} largeur={372} etiquette="Modifier la case" titre={pers.nom} sousTitre={jourEnClair(edit.iso)} onFermer={()=>setEdit(null)}
+        pied={edit.vue === "case" && edit.iso <= auj && <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+          <Btn onClick={enregistrerEdition}>✓ ENREGISTRER</Btn>
+          <Btn variant="ghost" onClick={()=>setEdit(null)}>ANNULER</Btn>
+          {ls.length>0 && <Btn variant="ghost" onClick={()=>{ if (copierCase(edit.pid, edit.iso)) setEdit(null); }}>📋 COPIER</Btn>}
+        </div>}>
         {edit.vue === "case" && (() => { const absCase = absenceLe(absences, edit.pid, edit.iso), aVenir = edit.iso > auj; return <>
           {absCase && <div style={{fontSize:12,color:"#1F6F66",background:"#DCEFEC",padding:"6px 8px",marginBottom:10,display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
             <span>Noté : <b>{libelleAbsence(absCase)}</b>{(absCase.dateFin||absCase.dateDebut)!==absCase.dateDebut?` (du ${jourEnClair(absCase.dateDebut)} au ${jourEnClair(absCase.dateFin)})`:""}</span>
@@ -2897,15 +2945,13 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
               <div><label style={lab}>FIN</label><input type="time" value={f.fin} onChange={e=>majF(x.id,{fin:e.target.value})} style={{...inp,width:104}}/></div>
               <div><label style={lab}>PAUSE (MIN)</label><input type="number" min="0" step="15" value={f.pause} onChange={e=>majF(x.id,{pause:e.target.value})} style={{...inp,width:80}}/></div>
             </div>
+            <label style={{display:"flex",gap:8,alignItems:"center",marginTop:8,padding:"7px 9px",cursor:"pointer",fontSize:13,fontWeight:700,
+              background:f.deplacement?"#E8F0FE":C.fond,border:`1.5px solid ${f.deplacement?C.bleu:C.ligne}`}}>
+              <input type="checkbox" checked={!!f.deplacement} onChange={e=>majF(x.id,{deplacement:e.target.checked})}/> 🛏 En déplacement (logé)</label>
             {f.debut && f.fin && <div style={{fontSize:12,color:C.gris,marginTop:4}}>Soit <b style={{color:C.encre}}>{fmtH(/^\d{1,2}:\d{2}$/.test(f.debut)&&/^\d{1,2}:\d{2}$/.test(f.fin)?Math.max(0,calcHeures({debut:f.debut,fin:f.fin,pause:Number(f.pause)||0})):0)}</b>{x.valide?" · validé":" · à valider"}</div>}
           </div>; })}
           <button onClick={()=>setEdit(e=>({...e,f:{...e.f,["__n"+(Object.keys(e.f).length+1)+"_"+Date.now()]:ligneVierge(e.pid,e.iso)}}))}
             style={{border:"none",background:"transparent",color:C.bleu,cursor:"pointer",fontSize:12,padding:"8px 0 0",textDecoration:"underline"}}>+ Ajouter une ligne (autre chantier le même jour)</button>
-          <div style={{display:"flex",gap:8,marginTop:12}}>
-            <Btn onClick={enregistrerEdition}>✓ ENREGISTRER</Btn>
-            <Btn variant="ghost" onClick={()=>setEdit(null)}>ANNULER</Btn>
-            {ls.length>0 && <Btn variant="ghost" onClick={()=>{ if (copierCase(edit.pid, edit.iso)) setEdit(null); }}>📋 COPIER</Btn>}
-          </div>
           {ls.length>0 && <div style={{marginTop:10,paddingTop:10,borderTop:`1px solid ${C.ligne}`}}>
             <Btn variant="danger" onClick={()=>{ if (supprimerJournee(edit.pid, edit.iso)) setEdit(null); }}>🗑 SUPPRIMER CETTE JOURNÉE</Btn>
             <div style={{fontSize:11,color:C.gris,marginTop:4}}>Par exemple un jour férié ou une journée déclarés à tort.</div>
@@ -2964,7 +3010,7 @@ function OngletGrille({auj,pointagesTous,setPointages,chantiers,setChantiers,sal
           </div>
         </>}
         <datalist id="grille-clients">{clientsConnus.map(c=><option key={c} value={c}/>)}</datalist>
-      </div>;
+      </FenetreGrille>;
     })()}
 
     {detail && <FormInline>
@@ -3171,7 +3217,7 @@ function OngletPointages({auj,pointagesTous,setPointages,chantiers,setChantiers,
   // Le chantier est corrigé UNE fois, et toutes ses lignes suivent : son
   // identifiant ne change pas.
   const [chEdit,setChEdit] = useState(null);
-  const clientsExistants = [...new Set(chantiers.map(clientDe).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const clientsExistants = [...new Set(chantiers.filter(c=>c.actif!==false).map(clientDe).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   // Le formulaire s'ouvre SOUS la ligne cliquée (ligneId) : ouvert en haut
   // de la liste, il restait hors de l'écran et le clic semblait sans effet.
   const ouvrirChantier = (ch, ligneId) => {
@@ -3284,7 +3330,7 @@ function OngletPointages({auj,pointagesTous,setPointages,chantiers,setChantiers,
           </select></Champ>}
           <Champ label="CHANTIER"><select value={ajout.chantier} onChange={e=>{setAjout({...ajout,chantier:e.target.value});setErrAjout("");}} style={selectStyle}>
             <option value="">— Choisir —</option>
-            {chantiers.map(c=><option key={c.id} value={c.id}>{libelleChantier(c)}{c.actif===false?" (fermé)":""}</option>)}
+            {chantiers.filter(c=>c.actif!==false||c.id===ajout.chantier).map(c=><option key={c.id} value={c.id}>{libelleChantier(c)}{c.actif===false?" (fermé)":""}</option>)}
           </select></Champ>
           <Champ label="DÉBUT"><input type="time" value={ajout.debut} onChange={e=>setAjout({...ajout,debut:e.target.value})} style={inputStyle}/></Champ>
           <Champ label="FIN"><input type="time" value={ajout.fin} onChange={e=>setAjout({...ajout,fin:e.target.value})} style={inputStyle}/></Champ>
@@ -3383,7 +3429,7 @@ function OngletPointages({auj,pointagesTous,setPointages,chantiers,setChantiers,
                       </div>}
                   </div>)}</Td>
                 <Td>{enEdition
-                  ? <select value={editData.chantier} onChange={e=>setEditData({...editData,chantier:e.target.value})} style={{...iStyle,minWidth:150}}>{chantiers.map(c=><option key={c.id} value={c.id}>{libelleChantier(c)}</option>)}</select>
+                  ? <select value={editData.chantier} onChange={e=>setEditData({...editData,chantier:e.target.value})} style={{...iStyle,minWidth:150}}>{chantiers.filter(c=>c.actif!==false||c.id===editData.chantier).map(c=><option key={c.id} value={c.id}>{libelleChantier(c)}</option>)}</select>
                   : ch ? (<div style={{minWidth:140,maxWidth:240,borderLeft:`4px solid ${ch.couleur}`,paddingLeft:8}}>
                       {clientDe(ch) && <div style={{fontSize:10,fontWeight:700,letterSpacing:"0.06em",color:C.gris,textTransform:"uppercase"}}>{clientDe(ch)}</div>}
                       <div style={{fontSize:12.5,fontWeight:700,lineHeight:1.35}}>{ch.nom}</div>
@@ -3999,18 +4045,31 @@ function OngletChantiers({chantiers,setChantiers,pointages}) {
   // ---- CLIENTS : renommer, ou fusionner deux orthographes ----
   // « Spielberg Batignolles » renommé « Spie Batignolles » : tous ses
   // chantiers passent d'un coup chez le bon client.
-  const listeClients = [...new Set(chantiers.map(clientDe).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const ouverts = chantiers.filter(c=>c.actif!==false);
+  const [voirFermes,setVoirFermes] = useState(false), [vidage,setVidage] = useState("");
+  // REPARTIR D'UNE LISTE VIDE (28/12/2026) : tous les chantiers sont FERMÉS, aucun n'est
+  // supprimé. Ils ne sont plus proposés à personne, et les heures gardent leur lieu.
+  const viderListes = async () => {
+    const n = ouverts.length; if (!n) return;
+    if (!window.confirm(`Vider les listes de clients et de chantiers ?\n\n• ${n} chantier(s) ne seront plus proposés à personne : salariés, chefs d'équipe et direction.\n• Les heures déjà saisies gardent leur client et leur lieu.\n• Une sauvegarde complète est faite avant.\n\nChacun repart d'une liste vide et y ajoute ses propres clients.`)) return;
+    try {
+      if (MODE() === "serveur") { setVidage("Sauvegarde complète en cours…"); await api("sauvegarder",{jeton:getJeton(),motif:"avant remise à zéro"},{delai:60000,tentatives:1}); }
+    } catch (e) { setVidage("Rien n'a été changé : la sauvegarde n'a pas pu être faite ("+e.message+")."); return; }
+    setChantiers(prev => prev.map(c => c.actif===false ? c : {...c, actif:false}));
+    setVidage(`✓ ${n} chantier(s) retirés des listes. Les heures déjà saisies gardent leur lieu.`);
+  };
+  const listeClients = [...new Set(ouverts.map(clientDe).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   const [clientEdit,setClientEdit] = useState(null);   // {ancien, nouveau}
   const renommerClient = () => {
     const nv = (clientEdit.nouveau||"").trim();
     if (nv.length < 2) { window.alert("Nom trop court."); return; }
     const existant = listeClients.find(c => cleClient(c) === cleClient(nv) && c !== clientEdit.ancien);
-    const n = chantiers.filter(c => clientDe(c) === clientEdit.ancien).length;
+    const n = ouverts.filter(c => clientDe(c) === clientEdit.ancien).length;
     if (!window.confirm(existant
         ? `« ${clientEdit.ancien} » sera FUSIONNÉ avec « ${existant} ».\n\n${n} chantier(s) passeront chez « ${existant} ».`
         : `« ${clientEdit.ancien} » devient « ${nv} » sur ${n} chantier(s).`)) return;
     const cible = existant || nv;
-    setChantiers(chantiers.map(c => clientDe(c) === clientEdit.ancien ? {...c, client: cible} : c));
+    setChantiers(chantiers.map(c => c.actif !== false && clientDe(c) === clientEdit.ancien ? {...c, client: cible} : c));
     setClientEdit(null);
   };
 
@@ -4025,14 +4084,19 @@ function OngletChantiers({chantiers,setChantiers,pointages}) {
     const n=eNom.trim();
     if(n.length<2){setEErr("Nom / adresse trop court.");return;}
     if(eClient.trim().length<2){setEErr("Le client est obligatoire.");return;}
-    if(chantiers.some(c=>c.id!==editId&&(c.nom||"").trim().toLowerCase()===n.toLowerCase()&&(c.ville||"").trim().toLowerCase()===(eVille.trim()||"—").toLowerCase())){
+    if(ouverts.some(c=>c.id!==editId&&(c.nom||"").trim().toLowerCase()===n.toLowerCase()&&(c.ville||"").trim().toLowerCase()===(eVille.trim()||"—").toLowerCase())){
       setEErr("Un autre chantier porte déjà ce nom dans cette ville.");return;
     }
     setChantiers(chantiers.map(c=>c.id===editId?{...c,nom:n,ville:eVille.trim()||"—",client:eClient.trim()||"—"}:c));
     setEditId(null);
   };
   return (
-    <Section titre={`Chantiers — ${chantiers.length}`} actions={<Btn onClick={()=>setOpen(!open)}>{open?"✕ Annuler":"+ NOUVEAU CHANTIER"}</Btn>}>
+    <Section titre={`Chantiers — ${ouverts.length}`} actions={<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+      {ouverts.length>0 && <Btn variant="danger" onClick={viderListes}>VIDER LES LISTES</Btn>}
+      <Btn onClick={()=>setOpen(!open)}>{open?"✕ Annuler":"+ NOUVEAU CHANTIER"}</Btn></div>}>
+      {vidage && <div role="status" style={{marginBottom:14,padding:"10px 14px",background:C.papier,border:`1.5px solid ${C.encre}`,fontSize:13}}>{vidage}</div>}
+      <div style={{fontSize:12,color:C.gris,marginBottom:14}}>Chaque salarié ne voit que les clients et les villes qu'il a saisis lui-même. Un chantier créé ici sert à la direction (grille, pointages).
+        {chantiers.length>ouverts.length && <> <a href="#" onClick={e=>{e.preventDefault();setVoirFermes(!voirFermes);}}>{voirFermes?"Masquer":"Voir"} les {chantiers.length-ouverts.length} chantier(s) fermés</a></>}</div>
       {open&&<FormInline><div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end"}}><Champ label="ADRESSE CHANTIER"><input value={nom} onChange={e=>setNom(e.target.value)} placeholder="14 rue de la Paix, Lyon 3e" style={inputStyle}/></Champ><Champ label="VILLE"><input value={ville} onChange={e=>setVille(e.target.value)} placeholder="Lyon 3e" style={inputStyle}/></Champ><Champ label="CLIENT *"><input value={client} onChange={e=>{setClient(e.target.value);setErrAjout("");}} placeholder="Vinci" style={inputStyle}/></Champ><Btn onClick={ajouter} style={{marginLeft:"auto"}}>CRÉER</Btn></div>{errAjout&&<ErrBox>{errAjout}</ErrBox>}</FormInline>}
       {listeClients.length>0 && (
         <div style={{marginBottom:20,padding:"14px 16px",background:C.papier,border:`1.5px solid ${C.ligne}`}}>
@@ -4041,7 +4105,7 @@ function OngletChantiers({chantiers,setChantiers,pointages}) {
           </div>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
             {listeClients.map(cl => {
-              const n = chantiers.filter(c=>clientDe(c)===cl).length;
+              const n = ouverts.filter(c=>clientDe(c)===cl).length;
               const proches = clientsProches(cl, listeClients.filter(x=>x!==cl));
               return (
                 <div key={cl} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"6px 0",borderBottom:`1px solid ${C.ligne}`}}>
@@ -4062,9 +4126,9 @@ function OngletChantiers({chantiers,setChantiers,pointages}) {
           <datalist id="liste-clients-ch">{listeClients.map(c=><option key={c} value={c}/>)}</datalist>
         </div>
       )}
-      {chantiers.length===0?<EmptyState>Aucun chantier. Créez-en un ci-dessus ou depuis l'app chef d'équipe.</EmptyState>
+      {(voirFermes?chantiers:ouverts).length===0?<EmptyState>Aucun chantier. Créez-en un ci-dessus ou depuis l'app chef d'équipe.</EmptyState>
         :<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:16}}>
-          {chantiers.map(c=>{const nb=pointages.filter(p=>p.chantier===c.id&&p.date===auj).length;return(<div key={c.id} style={{background:C.papier,border:`1.5px solid ${C.encre}`,overflow:"hidden"}}><div style={{height:7,background:c.couleur}}/><div style={{padding:"14px 16px"}}><div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><span style={{fontSize:10,color:C.gris,fontWeight:700,letterSpacing:"0.1em"}}>{c.id}</span><span style={{fontSize:10,fontWeight:700,color:c.actif?C.vert:C.gris}}>{c.actif?"● ACTIF":"○ FERMÉ"}</span></div>{editId===c.id
+          {(voirFermes?chantiers:ouverts).map(c=>{const nb=pointages.filter(p=>p.chantier===c.id&&p.date===auj).length;return(<div key={c.id} style={{background:C.papier,border:`1.5px solid ${C.encre}`,overflow:"hidden"}}><div style={{height:7,background:c.couleur}}/><div style={{padding:"14px 16px"}}><div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><span style={{fontSize:10,color:C.gris,fontWeight:700,letterSpacing:"0.1em"}}>{c.id}</span><span style={{fontSize:10,fontWeight:700,color:c.actif?C.vert:C.gris}}>{c.actif?"● ACTIF":"○ FERMÉ"}</span></div>{editId===c.id
   ?<div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:14}}>
      <Champ label="NOM / ADRESSE"><input value={eNom} onChange={e=>{setENom(e.target.value);setEErr("");}} onKeyDown={e=>{if(e.key==="Enter")sauverEdit();if(e.key==="Escape")setEditId(null);}} autoFocus style={{...inputStyle,width:"100%"}}/></Champ>
      <Champ label="VILLE"><input value={eVille} onChange={e=>{setEVille(e.target.value);setEErr("");}} onKeyDown={e=>{if(e.key==="Enter")sauverEdit();}} style={{...inputStyle,width:"100%"}}/></Champ>
@@ -5330,6 +5394,10 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
   const mesManquants = React.useMemo(
     () => joursSansHeures(pointages, absences, session.personneId, JOURS_SAISIE - 1, auj),
     [pointages, absences, session.personneId, auj]);
+  // ---- LISTES PERSONNELLES (28/12/2026) ----
+  // Seulement les chantiers que CETTE personne a saisis elle-même. Ceux de la
+  // direction ou d'un collègue servent à relire des heures, jamais à en proposer.
+  const mesChantiers = chantiers.filter(c => c.actif !== false && (c.chef || "") === moi.id);
   const [chantierId,setChantier] = useState(memoire.chantierId || "");
   const [debut,setDebut]         = useState(memoire.debut || "08:00");
   const [fin,setFin]             = useState(memoire.fin   || "16:00");
@@ -5340,60 +5408,36 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
   const [nouveauNom,setNouveauNom]   = useState("");
   const [nouvelleAgence,setNouvelleAgence] = useState(AGENCES[0].id);
   const [nouveauChantier,setNouveauChantier] = useState(false);
-  const [nomChantier,setNomChantier] = useState("");
+  const [etape,setEtape] = useState(1);
   const [villeChantier,setVilleChantier] = useState("");
-  const [clientChantier,setClientChantier] = useState("");
   const [clientAutre,setClientAutre] = useState("");
   const [suggestions,setSuggestions] = useState([]);
-  const [rechercheEnCours,setRechercheEnCours] = useState(false);
 
-  // Clients déjà utilisés, pour éviter les doublons d'orthographe
+  // Clients que j'ai déjà saisis, pour éviter les doublons d'orthographe
   const tousClients = [...new Set(
-    chantiers.map(c=>(c.client||"").trim()).filter(c=>c && c!=="—")
+    mesChantiers.map(c=>(c.client||"").trim()).filter(c=>c && c!=="—")
   )].sort((a,b)=>a.localeCompare(b));
 
-  // Autocomplétion d'adresse — Base Adresse Nationale (service public, gratuit)
-  // Quand l'utilisateur CHOISIT une adresse, on remplit le champ : il ne faut
-  // surtout pas relancer une recherche là-dessus, sinon la liste réapparaît.
-  const ignorerRecherche = useRef(false);
+  // Aide à la frappe de la VILLE — Base Adresse Nationale (service public, gratuit).
+  // L'Île-de-France d'abord, puis le reste de la France (déplacements).
+  // Sans réseau, la ville se tape simplement à la main.
   useEffect(() => {
-    if (ignorerRecherche.current) { ignorerRecherche.current = false; setSuggestions([]); return; }
-    const q = nomChantier.trim();
-    if (!nouveauChantier || q.length < 3) { setSuggestions([]); return; }
+    const q = villeChantier.trim();
+    if (etape !== 3 || q.length < 3) { setSuggestions([]); return; }
     let annule = false;
-    setRechercheEnCours(true);
     const minuteur = setTimeout(() => {
-      // CHOK'BÉTON travaille en Île-de-France : seules les adresses des 8
-      // départements franciliens sont proposées. Deux recherches en parallèle :
-      // l'une centrée sur Paris (lat/lon), l'autre visant Paris intra-muros —
-      // sans elle, une rue présente dans vingt communes de banlieue faisait
-      // passer Paris après toutes les autres. Paris d'abord, puis le reste.
-      const api = (texte, plus) =>
-        fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(texte)}${plus}`)
-          .then(r => r.ok ? r.json() : { features: [] }).then(d => d.features || []).catch(() => []);
-      const idf = (f) => /^(75|77|78|91|92|93|94|95)/.test((f.properties || {}).postcode || "");
-      Promise.all([api(q + " Paris", "&limit=5"), api(q, "&limit=20&lat=48.8566&lon=2.3522")])
-        .then(([paris, autour]) => {
+      fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(q)}&type=municipality&limit=15&lat=48.8566&lon=2.3522`)
+        .then(r => r.ok ? r.json() : { features: [] }).then(d => {
           if (annule) return;
-          const vus = new Set(), liste = [];
-          [...paris.filter(f => /^75/.test((f.properties || {}).postcode || "")), ...autour.filter(idf)]
-            .forEach(f => { const k = (f.properties || {}).label; if (!vus.has(k)) { vus.add(k); liste.push(f); } });
-          setSuggestions(liste.slice(0, 6));
-        })
-        .catch(() => { if (!annule) setSuggestions([]); })
-        .finally(() => { if (!annule) setRechercheEnCours(false); });
-    }, 350);
-    return () => { annule = true; clearTimeout(minuteur); setRechercheEnCours(false); clearTimeout(minuteur); };
-  }, [nomChantier, nouveauChantier]);
-
-  const choisirAdresse = (f) => {
-    const p = f.properties || {};
-    ignorerRecherche.current = true;      // la liste ne doit pas se rouvrir
-    setNomChantier(p.name || p.label || "");
-    setVilleChantier([p.postcode, p.city].filter(Boolean).join(" ") || "");
-    setSuggestions([]);
-    setRechercheEnCours(false);
-  };
+          const idf = (v) => /^(75|77|78|91|92|93|94|95)/.test(v.cp) ? 0 : 1;
+          const vus = new Set(), l = [];
+          (d.features || []).forEach(f => { const x = f.properties || {}, v = { ville: x.city || x.name || "", cp: x.postcode || "" };
+            const k = v.ville + v.cp.slice(0, 2); if (v.ville && !vus.has(k)) { vus.add(k); l.push(v); } });
+          setSuggestions(l.sort((a, b) => idf(a) - idf(b)).slice(0, 5));
+        }).catch(() => { if (!annule) setSuggestions([]); });
+    }, 300);
+    return () => { annule = true; clearTimeout(minuteur); };
+  }, [villeChantier, etape]);
   const [erreur,setErreur] = useState("");
   const [envoye,setEnvoye] = useState(null);
 
@@ -5434,10 +5478,7 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
     setEcartOuvert(false);
   };
 
-  const chantiersActifs = chantiers.filter(c=>c.actif!==false);
-
   // ---- ÉTAPES ----
-  const [etape,setEtape] = useState(1);
   const premierAffichage = useRef(true);
   useEffect(()=>{
     if (premierAffichage.current) { premierAffichage.current = false; return; }
@@ -5446,19 +5487,17 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
   },[etape]);
   // Le client choisi à l'étape 2. Repris du dernier chantier utilisé.
   const [clientChoisi,setClientChoisi] = useState(()=>{
-    const c = chantiers.find(x=>x.id===memoire.chantierId); return c ? clientDe(c) : ""; });
+    const c = mesChantiers.find(x=>x.id===memoire.chantierId); return c ? clientDe(c) : ""; });
   const [clientAutreOuvert,setClientAutreOuvert] = useState(false);
   const [proposes,setProposes] = useState(null);     // « Vouliez-vous dire… ? »
   const [rechClient,setRechClient] = useState("");
-  const [autresClients,setAutresClients] = useState(false);
   const choisirClientEtape = (c) => {
     setClientChoisi(c);
     // Un chantier d'un autre client ne peut pas rester choisi.
-    const ch = chantiers.find(x=>x.id===chantierId);
-    if (ch && clientDe(ch) !== c) setChantier("");
+    const ch = mesChantiers.find(x=>x.id===chantierId);
+    if (!ch || clientDe(ch) !== c) setChantier("");
+    setNouveauChantier(false); setVilleChantier(""); setErrChantier("");
   };
-  const donnerClient = (id, client) =>
-    setChantiers(chantiers.map(c=>c.id===id ? {...c,client} : c));
 
   // ---- LISTES ALLÉGÉES ----
   // Chaque chef retire de SES listes les clients et chantiers qui ne le
@@ -5473,36 +5512,13 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
   };
   const [gererChantiers,setGererChantiers] = useState(false);
   const [gererClients,setGererClients] = useState(false);
-  const clientsVisibles = [...new Set(chantiersActifs.map(clientDe).filter(Boolean))]
+  const clientsVisibles = [...new Set(mesChantiers.map(clientDe).filter(Boolean))]
     .filter(c=>!(masques.clients||[]).includes(c) || c===clientChoisi)
     .sort((a,b)=>a.localeCompare(b));
   const visibleChef = (c) => !(masques.chantiers||[]).includes(c.id) || c.id===chantierId;
   const parAdresse = (a,b) => (a.nom||"").localeCompare(b.nom||"");
-  const chantiersDuClient = chantiersActifs.filter(c=>clientDe(c)===clientChoisi && visibleChef(c)).sort(parAdresse);
-  const chantiersSansClient = chantiersActifs.filter(c=>!clientDe(c) && visibleChef(c)).sort(parAdresse);
-  const chantiersAutresClients = chantiersActifs.filter(c=>clientDe(c) && clientDe(c)!==clientChoisi && visibleChef(c))
-    .sort((a,b)=>libelleChantier(a).localeCompare(libelleChantier(b)));
-  const chantiersVisibles = chantiersActifs
-    .filter(c=>!(masques.chantiers||[]).includes(c.id) || c.id===chantierId)
-    .sort((a,b)=>libelleChantier(a).localeCompare(libelleChantier(b)));
-  const chantier = chantiers.find(c=>c.id===chantierId);
-
-  // ---- CLIENT : case à part de la zone chantier ----
-  // Le client reste rangé AVEC le chantier : choisi une fois, il revient
-  // tout seul. Le chef peut le corriger, pour tout le monde sur ce chantier.
-  const clientDuChantier = chantier && chantier.client && chantier.client!=="—" ? chantier.client : "";
-  const [clientLibre,setClientLibre] = useState(false);     // saisie « Autre client »
-  useEffect(()=>{ setClientLibre(false); setClientAutre(""); },[chantierId]);
-  const appliquerClient = (v) => {
-    const nv = (v||"").trim() || "—";
-    if (!chantier || (chantier.client||"—") === nv) return;
-    setChantiers(chantiers.map(c=>c.id===chantier.id ? {...c,client:nv} : c));
-  };
-  const choisirClient = (v) => {
-    if (nouveauChantier) { setClientChantier(v); return; }
-    if (v==="__autre__") { setClientLibre(true); setClientAutre(""); return; }
-    setClientLibre(false); appliquerClient(v);
-  };
+  const chantiersDuClient = mesChantiers.filter(c=>clientDe(c)===clientChoisi && visibleChef(c)).sort(parAdresse);
+  const chantier = mesChantiers.find(c=>c.id===chantierId);
   const mesHeures = calcHeures({debut,fin,pause});
 
   // ---- Collègues salariés présents sur le chantier ----
@@ -5535,16 +5551,21 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
   });
 
   const [errChantier,setErrChantier] = useState("");
-  const creerChantier = () => {
-    if(nomChantier.trim().length<2) return;
+  // La ville suffit : client + ville. Déjà dans ma liste ? On la reprend, sans doublon.
+  const creerChantier = (choisie) => {
+    const ville = String(choisie || villeChantier).replace(/\s+/g," ").trim();
+    if(ville.length<2) return;
     const client = clientChoisi.trim();
     if(client.length<2){ setErrChantier("Choisissez d'abord le client (étape 2)."); return; }
     setErrChantier("");
-    const c={id:genId("C"),nom:nomChantier.trim(),ville:villeChantier.trim()||"—",
-             client:client||"—",couleur:COULEURS_CHANTIER[chantiers.length%COULEURS_CHANTIER.length],actif:true};
-    setChantiers([...chantiers,c]); setChantier(c.id);
-    setNomChantier(""); setVilleChantier(""); setClientChantier(""); setClientAutre("");
-    setSuggestions([]); setNouveauChantier(false);
+    const deja = mesChantiers.find(c=>clientDe(c)===client && cleVille(c.nom)===cleVille(ville));
+    if (deja) setChantier(deja.id);
+    else {
+      const c={id:genId("C"),nom:ville,ville:"—",client,chef:moi.id,
+               couleur:COULEURS_CHANTIER[chantiers.length%COULEURS_CHANTIER.length],actif:true};
+      setChantiers([...chantiers,c]); setChantier(c.id);
+    }
+    setVilleChantier(""); setSuggestions([]); setNouveauChantier(false);
   };
 
   /* AJOUTER UN INTÉRIMAIRE : on le CHERCHE dans l'annuaire du Drive (la
@@ -5599,8 +5620,8 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
               + bloques.join(", ") + ". Décochez-les avant d'envoyer.");
       return;
     }
-    if(!chantierId){setErreur("Choisissez le chantier.");return;}
-    if(!clientDe(chantier)){setErreur("Indiquez le client de ce chantier (case Client).");return;}
+    if(!chantier){setErreur("Indiquez la ville du chantier (étape 3).");return;}
+    if(!clientDe(chantier)){setErreur("Indiquez le client (étape 2).");return;}
     if(!sautMesHeures && mesHeures<=0){setErreur("Vos heures ne sont pas valides (vérifiez début, fin et pause).");return;}
     if(sautMesHeures && Object.keys(equipe).length===0){
       setErreur(`Vos heures du ${jourEnClair(date)} sont déjà enregistrées. `
@@ -6103,15 +6124,16 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
           {clientsVisibles.length > 8 &&
             <input value={rechClient} onChange={e=>setRechClient(e.target.value)} placeholder="🔍 Rechercher un client"
                    style={{...champ,marginBottom:8}}/>}
+          {clientChoisi && !clientsVisibles.includes(clientChoisi) && ligneChoix("choisi", clientChoisi, true, ()=>{})}
           {clientsVisibles.filter(c=>!rechClient.trim()||c.toLowerCase().includes(rechClient.trim().toLowerCase()))
             .map(c => ligneChoix(c, c, clientChoisi===c, ()=>choisirClientEtape(c)))}
-          {clientAutreOuvert ? (
+          {clientAutreOuvert || clientsVisibles.length === 0 ? (
             <div style={{marginTop:6,padding:10,border:`1.5px dashed ${C.encre}`}}>
               {/* Deux lignes : un nom long reste lisible pendant qu'on l'écrit. */}
               {/* Correction automatique du clavier COUPÉE : elle transformait
                   « Spie » en « Spielberg ». */}
               <textarea value={clientAutre} onChange={e=>{setClientAutre(e.target.value.replace(/\n/g," "));setProposes(null);}}
-                        placeholder="Nom du nouveau client" rows={2} autoFocus
+                        placeholder="Nom du client" rows={2} autoFocus
                         spellCheck={false} autoCorrect="off" autoCapitalize="words" autoComplete="off"
                         style={{...champ,marginBottom:8,resize:"none",lineHeight:1.4,fontFamily:"inherit"}}/>
               {proposes && proposes.length > 0 ? (
@@ -6132,7 +6154,7 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
                         if (p.length) { setProposes(p); return; }
                         choisirClientEtape(clientAutre.trim()); setClientAutreOuvert(false); }}
                       disabled={clientAutre.trim().length<2}>✓ VALIDER</MBtn>
-                <MBtn variant="ghost" onClick={()=>{setClientAutreOuvert(false);setClientAutre("");setProposes(null);}}>ANNULER</MBtn>
+                {clientsVisibles.length > 0 && <MBtn variant="ghost" onClick={()=>{setClientAutreOuvert(false);setClientAutre("");setProposes(null);}}>ANNULER</MBtn>}
               </div>)}
             </div>
           ) : (
@@ -6149,73 +6171,47 @@ function VueMobile({session,chantiers,setChantiers,salaries,interimaires,setInte
         </div>
       ))}
 
-      {blocEtape(3, "ADRESSE DU CHANTIER", chantier ? `${chantier.nom}${chantier.ville&&chantier.ville!=="—"?` · ${chantier.ville}`:""}` : "",
-                 !!chantier && clientDe(chantier) === clientChoisi, () => (
+      {blocEtape(3, "VILLE DU CHANTIER", chantier ? `${chantier.nom}${chantier.ville&&chantier.ville!=="—"?` · ${chantier.ville}`:""}` : "",
+                 !!chantier && clientDe(chantier) === clientChoisi, () => { const saisie = nouveauChantier || chantiersDuClient.length === 0; return (
         <div style={{padding:"10px 16px 16px"}}>
-          {!nouveauChantier ? (<>
-            <div style={{fontSize:11,color:C.gris,marginBottom:6}}>Chantiers <b>{clientChoisi}</b> :</div>
-            {chantiersDuClient.length===0 &&
-              <div style={{fontSize:12,color:C.gris,fontStyle:"italic",marginBottom:6}}>Aucun chantier enregistré pour ce client.</div>}
+          {!saisie ? (<>
+            <div style={{fontSize:11,color:C.gris,marginBottom:6}}>Mes villes pour <b>{clientChoisi}</b> :</div>
             {chantiersDuClient.map(c => ligneChoix(c.id, `${c.nom}${c.ville&&c.ville!=="—"?` · ${c.ville}`:""}`,
                                                    chantierId===c.id, ()=>setChantier(c.id)))}
-            {chantiersSansClient.length>0 && (<>
-              <div style={{fontSize:11,color:C.gris,margin:"10px 0 6px"}}>Chantiers sans client (ils seront rangés chez <b>{clientChoisi}</b>) :</div>
-              {chantiersSansClient.map(c => ligneChoix(c.id, `${c.nom}${c.ville&&c.ville!=="—"?` · ${c.ville}`:""}`,
-                                                       false, ()=>{ donnerClient(c.id, clientChoisi); setChantier(c.id); }))}
-            </>)}
-            {chantier && clientDe(chantier)===clientChoisi && (
-              <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([chantier.nom,chantier.ville].filter(v=>v&&v!=="—").join(" "))}`}
-                 target="_blank" rel="noopener noreferrer"
-                 style={{display:"block",marginTop:6,padding:"9px",textAlign:"center",border:`1.5px solid ${C.ligne}`,
-                         fontFamily:FM,fontSize:11,color:C.encre,textDecoration:"none",fontWeight:700}}>
-                🗺 ITINÉRAIRE GOOGLE MAPS
-              </a>)}
-            <button onClick={()=>setNouveauChantier(true)} style={{marginTop:10,width:"100%",padding:"11px",
+            <button onClick={()=>setNouveauChantier(true)} style={{marginTop:4,width:"100%",padding:"11px",
               background:"transparent",border:`1.5px dashed ${C.ligne}`,fontFamily:FM,fontSize:11,
-              color:C.gris,cursor:"pointer"}}>+ NOUVELLE ADRESSE POUR {clientChoisi.toUpperCase()}</button>
-            <button onClick={()=>setAutresClients(!autresClients)} style={{marginTop:6,width:"100%",padding:"9px",
-              background:"transparent",border:"none",fontFamily:FM,fontSize:11,color:C.gris,cursor:"pointer",textDecoration:"underline"}}>
-              {autresClients ? "Masquer les autres clients" : "Le chantier est enregistré chez un autre client ?"}
-            </button>
-            {autresClients && chantiersAutresClients.map(c => ligneChoix(c.id, libelleChantier(c,true), false, ()=>{
-              if(!window.confirm(`Ce chantier est enregistré chez « ${clientDe(c)} ».\n\nLe passer chez « ${clientChoisi} » ? Le changement vaut pour tout le monde.`)) return;
-              donnerClient(c.id, clientChoisi); setChantier(c.id); setAutresClients(false); }))}
+              color:C.gris,cursor:"pointer"}}>+ AUTRE VILLE</button>
             <button onClick={()=>setGererChantiers(!gererChantiers)} style={{marginTop:6,width:"100%",padding:"9px",
               background:"transparent",border:"none",fontFamily:FM,fontSize:11,color:C.gris,cursor:"pointer",textDecoration:"underline"}}>
-              {gererChantiers ? "Fermer" : `Alléger ma liste de chantiers${(masques.chantiers||[]).length?` (${masques.chantiers.length} retiré${masques.chantiers.length>1?"s":""})`:""}`}
+              {gererChantiers ? "Fermer" : `Alléger ma liste${(masques.chantiers||[]).length?` (${masques.chantiers.length} retiré${masques.chantiers.length>1?"s":""})`:""}`}
             </button>
             {gererChantiers && <ListeAllegee
-              elements={chantiersActifs.map(c=>({cle:c.id,libelle:libelleChantier(c,true)}))
+              elements={mesChantiers.map(c=>({cle:c.id,libelle:libelleChantier(c,true)}))
                          .sort((a,b)=>a.libelle.localeCompare(b.libelle))}
               retires={masques.chantiers||[]} onBasculer={cle=>basculerMasque("chantiers",cle)}/>}
           </>) : (<>
-            <div style={{fontSize:11,color:C.gris,marginBottom:8}}>Nouvelle adresse pour <b>{clientChoisi}</b></div>
-            <div style={{fontSize:9,color:C.gris,fontWeight:700,marginBottom:4}}>ADRESSE DU CHANTIER</div>
-            <input value={nomChantier} onChange={e=>setNomChantier(e.target.value)} placeholder="Tapez l'adresse…" spellCheck={false} autoCorrect="off" autoComplete="off" style={{...champ,marginBottom:0}}/>
-            {rechercheEnCours && <div style={{fontSize:10,color:C.gris,padding:"5px 2px"}}>Recherche…</div>}
+            <div style={{fontSize:12,color:C.gris,marginBottom:8}}>Dans quelle ville est le chantier <b>{clientChoisi}</b> ? Le nom de la ville suffit.</div>
+            <input value={villeChantier} onChange={e=>setVilleChantier(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")creerChantier();}}
+              aria-label="Ville du chantier" placeholder="Ex. Nanterre" spellCheck={false} autoCorrect="off" autoComplete="off" autoCapitalize="words" style={{...champ,marginBottom:0}}/>
             {suggestions.length>0 && (
-              <div style={{border:`1.5px solid ${C.encre}`,borderTop:"none",background:"#fff",marginBottom:8}}>
-                {suggestions.map((f,i)=>(
-                  <div key={i} onClick={()=>choisirAdresse(f)}
-                    style={{padding:"10px 12px",fontSize:12,cursor:"pointer",
+              <div style={{border:`1.5px solid ${C.encre}`,borderTop:"none",background:"#fff"}}>
+                {suggestions.map((v,i)=>(
+                  <div key={v.ville+v.cp} onClick={()=>creerChantier(v.ville)}
+                    style={{padding:"11px 12px",fontSize:13,cursor:"pointer",fontWeight:700,
                             borderBottom:i<suggestions.length-1?`1px solid ${C.ligne}`:"none"}}>
-                    <div style={{fontWeight:700}}>{f.properties.name}</div>
-                    <div style={{fontSize:10,color:C.gris}}>{f.properties.postcode} {f.properties.city}</div>
+                    {v.ville} <span style={{fontSize:11,color:C.gris,fontWeight:400}}>{v.cp.slice(0,2)}</span>
                   </div>
                 ))}
               </div>
             )}
-            {suggestions.length===0 && <div style={{height:8}}/>}
-            <div style={{fontSize:9,color:C.gris,fontWeight:700,marginBottom:4}}>VILLE</div>
-            <input value={villeChantier} onChange={e=>setVilleChantier(e.target.value)} placeholder="Ville" spellCheck={false} autoCorrect="off" autoComplete="off" style={{...champ,marginBottom:8}}/>
-            <div style={{display:"flex",gap:8}}>
-              <MBtn onClick={creerChantier} disabled={nomChantier.trim().length<2}>CRÉER</MBtn>
-              <MBtn variant="ghost" onClick={()=>{setNouveauChantier(false);setErrChantier("");}}>ANNULER</MBtn>
+            <div style={{display:"flex",gap:8,marginTop:8}}>
+              <MBtn onClick={()=>creerChantier()} disabled={villeChantier.trim().length<2}>✓ VALIDER</MBtn>
+              {chantiersDuClient.length>0 && <MBtn variant="ghost" onClick={()=>{setNouveauChantier(false);setVilleChantier("");setErrChantier("");}}>ANNULER</MBtn>}
             </div>
             {errChantier && <div style={{marginTop:8,fontSize:12,fontWeight:700,color:C.orange}}>{errChantier}</div>}
           </>)}
         </div>
-      ))}
+      );})}
 
       {blocEtape(4, maLigne ? "MA JOURNÉE" : "MES HEURES", `Mes heures : ${resumeHeures}`, sautMesHeures || mesHeures > 0, () => (
         <div style={{padding:"10px 16px 16px"}}>
